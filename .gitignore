@@ -1,0 +1,4 @@
+.gstack/
+*.secret
+.env
+.env.*

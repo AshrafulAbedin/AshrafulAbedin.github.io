@@ -1,0 +1,5 @@
+model,params (M),top-1 acc,latency (ms)
+ResNet-18,11.7,69.8,4.1
+ResNet-50,25.6,76.1,9.3
+MobileNetV3-L,5.4,75.2,2.6
+"ViT-B/16, fine-tuned",86.6,81.1,14.8

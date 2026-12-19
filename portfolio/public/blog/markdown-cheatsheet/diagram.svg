@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 200" font-family="monospace" font-size="16">
+  <rect width="640" height="200" fill="#110d07"/>
+  <g fill="none" stroke="#f59e0b" stroke-width="2"><rect x="30" y="70" width="140" height="60" rx="8"/><rect x="250" y="70" width="140" height="60" rx="8"/><rect x="470" y="70" width="140" height="60" rx="8"/></g>
+  <g stroke="#4ade80" stroke-width="2"><path d="M170 100h80M390 100h80"/></g>
+  <g fill="#efe3c4" text-anchor="middle"><text x="100" y="106">data</text><text x="320" y="106">model</text><text x="540" y="106">deploy</text></g>
+</svg>
