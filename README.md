@@ -10,7 +10,7 @@ Personal site of **Md. Ashraful Abedin (Fardin)**: Software Engineering student 
 
 - **Interactive terminal**: the hero is a working shell. Try `help`, `projects`, `open quickplot`, `skills`, `blog` or `sudo hire-me`. Press `/` anywhere to focus it. It has history (↑/↓) and Tab completion.
 - **Swipeable projects**: projects come as a card stack. Drag right to like, left to skip, or use the buttons or ← → keys. The last card lists what you liked.
-- **Chill**: a small hand-drawn place to hang out. `F` uses things and picks them up, `E` aims a shot or calls Kitty the cat. Catch fish at the pond for Kitty or the grill, milk the cows (coffee needs milk), ride Moyna the horse, water the garden, or go upstairs for table tennis, a nap and a library that opens the blog. Visitors see each other live, can set a name and can chat. Messages last a few seconds and are never stored.
+- **Chill**: a small hand-drawn place to hang out. `F` uses things and picks them up, `E` aims a shot or calls Kitty the cat. Catch fish at the pond for Kitty or the grill, milk the cows at RJS's Farm (coffee needs milk), keep both in the fridge, ride Moyna the horse, water the garden, or go upstairs for table tennis, a nap and a library that opens the blog. Visitors see each other live, can set a name and can chat. Messages last a few seconds and are never stored.
 - **Slip box**: anyone can leave a private note with their name on it.
 - **Blog**: Markdown posts that can embed images, PDFs, CSV tables, video, audio and YouTube.
 - Kraft-paper theme, responsive, keyboard-accessible, and respects `prefers-reduced-motion`.

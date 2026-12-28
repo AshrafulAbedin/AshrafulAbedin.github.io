@@ -8,7 +8,7 @@ export const NAME_MAX = 18
 export const FLOWERS_MAX = 12
 export const ACTS = [
   'birds', 'slip', 'coffee', 'laptop', 'shower', 'garden', 'bench',
-  'up', 'down', 'sleep', 'read', 'pingL', 'pingR', 'fish', 'grill', 'milk', 'eat', 'drink',
+  'up', 'down', 'sleep', 'read', 'pingL', 'pingR', 'fish', 'grill', 'milk', 'eat', 'drink', 'fridge',
 ] as const
 export type Act = (typeof ACTS)[number]
 /** Things you can carry in one hand. */
@@ -23,11 +23,11 @@ export type BallState = { x: number; f: Floor; y: number; vx: number; vy: number
 export type CatState = { x: number; f: Floor; by: string | null; to: string | null; n: number; src: string }
 export type HorseState = { x: number; by: string | null; n: number; src: string }
 export type Drop = { key: string; kind: Item; x: number; f: Floor }
-/** Table tennis: who the ball is flying to. wall: bounced off the folded half, for playing alone. */
-export type Rally = { to: 'L' | 'R' | null; wall: boolean; count: number }
+/** Table tennis: who the ball is flying to. solo: the other side is the practice partner, not a visitor. */
+export type Rally = { to: 'L' | 'R' | null; solo: boolean; count: number }
 export type Msg =
   | State
-  | { k: 'hi' | 'bye' | 'jump' | 'pet' | 'feed'; id: string }
+  | { k: 'hi' | 'bye' | 'jump' | 'pet' | 'feed' | 'moo'; id: string }
   | { k: 'say'; id: string; text: string }
   | { k: 'garden'; id: string; flowers: number }
   | ({ k: 'ball'; id: string } & BallState)
@@ -48,7 +48,7 @@ export function clean(raw: unknown): Msg | null {
   const m = raw as Record<string, unknown>
   const id = ident(m.id)
   if (!id) return null
-  if (m.k === 'hi' || m.k === 'bye' || m.k === 'jump' || m.k === 'pet' || m.k === 'feed') return { k: m.k, id }
+  if (m.k === 'hi' || m.k === 'bye' || m.k === 'jump' || m.k === 'pet' || m.k === 'feed' || m.k === 'moo') return { k: m.k, id }
   if (m.k === 'say') {
     const text = typeof m.text === 'string' ? clip(m.text.slice(0, 400)) : ''
     return text ? { k: 'say', id, text } : null
@@ -58,7 +58,7 @@ export function clean(raw: unknown): Msg | null {
     return flowers === null ? null : { k: 'garden', id, flowers: Math.floor(flowers) }
   }
   if (m.k === 'take') { const key = ident(m.key); return key ? { k: 'take', id, key } : null }
-  if (m.k === 'pong') return { k: 'pong', id, to: m.to === 'L' || m.to === 'R' ? m.to : null, wall: m.wall === true, count: Math.floor(num(m.count, 0, 999) ?? 0) }
+  if (m.k === 'pong') return { k: 'pong', id, to: m.to === 'L' || m.to === 'R' ? m.to : null, solo: m.solo === true, count: Math.floor(num(m.count, 0, 999) ?? 0) }
   const f: Floor = m.f === 1 ? 1 : 0
   const x = num(m.x, -1e4, 1e4)
   if (x === null) return null
@@ -107,7 +107,7 @@ export function connect({ onMsg, onReady, onLost }: Handlers): Net {
   import('@supabase/realtime-js').then(({ RealtimeClient }) => {
     if (closed) return
     const client = new RealtimeClient(`${backend.url.replace(/^http/, 'ws')}/realtime/v1`, { params: { apikey: backend.key } })
-    const channel = client.channel('chill-2', { config: { broadcast: { self: false } } })
+    const channel = client.channel('chill-3', { config: { broadcast: { self: false } } })
     channel
       .on('broadcast', { event: 'm' }, ({ payload }) => receive(payload))
       .subscribe((status) => {

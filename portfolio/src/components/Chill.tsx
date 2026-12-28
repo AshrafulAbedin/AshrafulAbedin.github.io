@@ -133,7 +133,7 @@ export function Chill() {
       </div>
       <p className="chill-help">
         <kbd>←</kbd> <kbd>→</kbd> or click to walk. <kbd>F</kbd> uses or picks up. <kbd>E</kbd> calls Kitty. With the ball, hold <kbd>E</kbd> to aim, <kbd>↑</kbd> <kbd>↓</kbd> to tilt, let go to shoot. <kbd>T</kbd> talks, <kbd>J</kbd> jumps.
-        <br />Moyna the horse waits past the basketball court. The pond and the cows are out beyond the garden: fish for Kitty or the grill, and milk for your coffee.
+        <br />Moyna the horse waits past the basketball court. The pond and the cows are out beyond the garden: fish for Kitty or the grill, milk for your coffee, and a fridge for the rest. Say hi to Meena.
       </p>
       <p className="sr-only" aria-live="polite">{heard}</p>
       <SlipBox open={slip} onClose={() => { setSlip(false); focusStage() }} />

@@ -1,10 +1,10 @@
 // The scene's rules: walking, riding, activities, carrying things, the ball, the animals, and keeping everyone in sync.
 import {
-  clip, connect, FLOWERS_MAX, NAME_MAX,
+  clip, connect, FLOWERS_MAX, ITEMS, NAME_MAX,
   type Act, type BallState, type CatState, type Drop, type Floor, type HorseState, type Item, type Msg, type Net, type Rally,
 } from './net'
 import {
-  BALL_R, drawScene, flight, G, H, handOf, HOOP, HOUSE, MAX_X, MIN_X, SAY_SECS, SECS, SPOTS, spotOf, STAIRS, UP,
+  BALL_R, drawScene, FARM, flight, G, H, handOf, HOOK, HOOP, HOUSE, MAX_X, MIN_X, POND, SAY_SECS, SECS, SPOTS, spotOf, STAIRS, UP,
   type Actor, type Scene,
 } from './draw'
 
@@ -18,11 +18,15 @@ const HEARTBEAT = 5000
 const GONE = 16            // seconds of silence before someone is dropped
 const MAX_PEOPLE = 40
 const MAX_DROPS = 24
-const BITE = 1.3           // seconds you have to pull once a fish bites
+const BITE = 1.6           // seconds you have to pull once a fish bites
+const REEL = 0.9           // seconds for your catch to come up
 const SWING = 0.24         // how far off you can time a table tennis hit
+const COW_SPEED = 20
+const SHELF = 4            // how many of each thing the fridge holds
 const PLACES = 'chill-places'
+const FRIDGE = 'chill-fridge'
 
-type Target = 'ball' | 'cat' | 'horse' | `drop:${string}` | Act
+type Target = 'ball' | 'cat' | 'horse' | 'meena' | `drop:${string}` | Act
 type Options = {
   name: string; reduceMotion: boolean
   onSlip(): void; onHeard(text: string): void
@@ -35,7 +39,7 @@ const clampX = (x: number, f: Floor = 0) => Math.min(high(f), Math.max(low(f), x
 const isStairs = (act: Act | null) => act === 'up' || act === 'down'
 const isPing = (act: Act | null) => act === 'pingL' || act === 'pingR'
 /** You keep F down for these, and letting go early gets you nothing. */
-const isHeld = (act: Act | null) => act === 'garden' || act === 'milk'
+const isHeld = (act: Act | null) => act === 'garden' || act === 'milk' || act === 'grill'
 const makeActor = (id: string, me: boolean, x: number, t: number): Actor =>
   ({ id, me, name: '', x, f: 0, y: 0, vy: 0, v: 0, d: 1, err: 0, act: null, at: 0, item: null, mug: 0, say: '', sayAt: 0, seen: t })
 
@@ -48,6 +52,22 @@ function lastPlaces() {
     return typeof x === 'number' && Number.isFinite(x) ? { x: clampX(x, f), f } : { x: or, f: 0 as Floor }
   }
   return { ball: at('ball', 240), cat: at('cat', 1650), horse: at('horse', -70).x }
+}
+
+/** Your own fridge, kept in this browser. */
+function openFridge() {
+  let p: Record<string, unknown> = {}
+  try { p = JSON.parse(localStorage.getItem(FRIDGE) ?? '{}') ?? {} } catch { /* no storage */ }
+  const n = (k: Item) => Math.min(SHELF, Math.max(0, Math.floor(Number(p[k])) || 0))
+  return { fish: n('fish'), cooked: n('cooked'), milk: n('milk') }
+}
+
+/** Where a cow wants to be. Worked out from the clock, so everyone sees the same stroll without any messages. */
+function stroll(cow: number) {
+  const slot = 28, clock = Date.now() / 1000 + cow * 9.3, n = Math.floor(clock / slot) % 10000
+  const spot = (i: number) => { const s = Math.sin(i * 12.9898 + cow * 78.233) * 43758.5453; return FARM.left + 30 + (s - Math.floor(s)) * (FARM.right - FARM.left - 65) }
+  const from = spot(n - 1), gap = spot(n) - from
+  return from + Math.sign(gap) * Math.min(Math.abs(gap), (clock % slot) * COW_SPEED)
 }
 
 export function createWorld(canvas: HTMLCanvasElement, o: Options) {
@@ -63,17 +83,25 @@ export function createWorld(canvas: HTMLCanvasElement, o: Options) {
     ball: { ...places.ball, y: BALL_R, vx: 0, vy: 0, by: null, n: -1, src: '~' },
     cat: { ...places.cat, by: null, to: null, n: -1, src: '~', d: -1, running: false, purr: -9, fed: -9, climb: 0 },
     horse: { x: places.horse, by: null, n: -1, src: '~', d: 1 },
-    drops: [], rally: { to: null, wall: false, count: 0, at: 0 }, bite: false,
+    drops: [], rally: { to: null, solo: false, count: 0, at: 0 },
+    birds: { down: [0, 0, 0], until: -9, seeds: [] },
+    fish: [0, 1, 2, 3, 4].map((i) => ({ x: POND.left + 45 + i * 32, y: -14 - ((i * 7) % 17), d: i % 2 ? 1 : -1, shy: 0 })),
+    bite: false, reel: -1,
+    cows: [0, 1, 2].map((i) => ({ x: stroll(i), d: i % 2 ? -1 : 1, walking: false })), mooAt: -9,
+    fridge: openFridge(), pick: 'milk',
     flowers: 0, bloomAt: -9, swishAt: -9, aim: null, hint: '',
   }
-  const { ball, cat, horse, drops, rally } = scene
+  const { ball, cat, horse, drops, rally, cows, birds } = scene
+  const meena = cows[2]
   let held: -1 | 0 | 1 = 0
   let tilt: -1 | 0 | 1 = 0
   let goal: { x: number; f: Floor; then: Target | null } | null = null
   let aimAt = 0            // when aiming started, 0 = not aiming
   let angle = 60
   let auto = false         // watering or milking started by a click: runs without holding F
-  let biteAt = 0           // when the next fish bites
+  let biteAt = 0           // when a fish next takes an interest, then when it bit
+  let hunter = -1          // the fish on its way to your hook
+  let reelAt = 0           // when you pulled it out, 0 = not reeling
   let swungAt = -9
   let opened = false       // the blog, from the library
   let catStep = 0          // the cat's progress along the stairs, 0 = not on them
@@ -171,15 +199,20 @@ export function createWorld(canvas: HTMLCanvasElement, o: Options) {
     }
     if (!a) return
     a.seen = now()
-    if (m.k === 'pong') { if (isPing(a.act)) Object.assign(rally, { to: m.to, wall: m.wall, count: m.count, at: now() }) }
+    if (m.k === 'pong') { if (isPing(a.act)) Object.assign(rally, { to: m.to, solo: m.solo, count: m.count, at: now() }) }
     if (m.k === 'pet' && cat.by === m.id) cat.purr = now()
     if (m.k === 'feed') cat.fed = now()
+    if (m.k === 'moo' && now() - scene.mooAt > 0.8) scene.mooAt = now()
     if (m.k === 'jump' && !a.y && !a.act) a.vy = 210
     // a bubble has to have been up for a moment before the same person can replace it
     if (m.k === 'say' && now() - a.sayAt > 0.7) { speak(a, m.text); if (visible) o.onHeard(a.name ? `${a.name}: ${m.text}` : m.text) }
   }
 
   function begin(a: Actor, act: Act | null) {
+    // once it's off the hook it's yours, even if you walk away while it's still swinging in
+    if (a.me && reelAt) { a.item = 'fish'; reelAt = 0 }
+    // the seeds are thrown: the birds come down and finish, whatever you do next
+    if (act === 'birds') { birds.seeds = [...birds.seeds.filter((s) => now() - s.at < 5), { at: now(), from: a.x }].slice(-4); birds.until = now() + 5 }
     a.act = act; a.at = now()
     if (act) { a.y = 0; a.vy = 0; if (!isStairs(act)) a.mug = 0 }
   }
@@ -209,6 +242,7 @@ export function createWorld(canvas: HTMLCanvasElement, o: Options) {
     if (t === 'up' || t === 'down') return !riding()
     if (t === 'horse') return !horse.by && !me.f
     if (t === 'cat' && (cat.by || cat.climb)) return false
+    if (t === 'fridge' && me.item) return scene.fridge[me.item] < SHELF
     if (h === 'fish') return t === 'cat' || t === 'grill'
     if (h === 'cooked') return t === 'cat'
     if (h === 'milk') return t === 'coffee'
@@ -217,8 +251,11 @@ export function createWorld(canvas: HTMLCanvasElement, o: Options) {
     if (t === 'pingL' || t === 'pingR') return ![...others.values()].some((a) => a.act === t)
     return true
   }
+  const nearestCow = (x: number) => (Math.abs(cows[0].x - x) < Math.abs(cows[1].x - x) ? cows[0] : cows[1])
   /** Where to stand for it, and on which floor. null: it's gone. */
   function placeOf(t: Target): { x: number; f: Floor } | null {
+    if (t === 'meena') return { x: meena.x + (me.x < meena.x ? -24 : 24), f: 0 }
+    if (t === 'milk') { const k = nearestCow(me.x); return { x: k.x + (me.x < k.x ? -38 : 38), f: 0 } }
     if (t === 'ball') return ball
     if (t === 'cat') return cat
     if (t === 'horse') return { x: horse.x, f: 0 }
@@ -231,7 +268,7 @@ export function createWorld(canvas: HTMLCanvasElement, o: Options) {
     const add = (t: Target, x: number, pull = 4) => found.push([t, Math.abs(x - me.x) - pull])
     if (ball.f === me.f && ball.y < 60) add('ball', ball.x)
     if (cat.f === me.f) add('cat', cat.x)
-    if (!me.f) add('horse', horse.x)
+    if (!me.f) { add('horse', horse.x); add('meena', meena.x, 6); add('milk', nearestCow(me.x).x, 14) }
     for (const d of drops) if (d.f === me.f) add(`drop:${d.key}`, d.x, 14) // so what you just put down wins over the spot you're at
     return found.filter(([t, d]) => d < REACH && can(t)).sort((a, b) => a[1] - b[1])[0]?.[0] ?? null
   }
@@ -239,9 +276,20 @@ export function createWorld(canvas: HTMLCanvasElement, o: Options) {
   function act(a: Act, hands = false) {
     me.v = 0; auto = hands
     begin(me, a)
-    if (a === 'fish') { scene.bite = false; biteAt = now() + 2 + Math.random() * 3 }
+    if (a === 'fish') { scene.bite = false; hunter = -1; biteAt = now() + 0.8 + Math.random() * 2.5 }
+    if (a === 'fridge' && !scene.fridge[scene.pick]) nextPick()
     if (a === 'read') opened = false
     share()
+  }
+  function stock(kind: Item, by: 1 | -1) {
+    scene.fridge = openFridge() // another tab may have used it
+    scene.fridge[kind] = Math.min(SHELF, Math.max(0, scene.fridge[kind] + by))
+    try { localStorage.setItem(FRIDGE, JSON.stringify(scene.fridge)) } catch { /* no storage */ }
+  }
+  /** Point at the next thing in the fridge that there is any of. */
+  function nextPick() {
+    const at = ITEMS.indexOf(scene.pick)
+    for (let i = 1; i <= ITEMS.length; i++) { const k = ITEMS[(at + i) % ITEMS.length]; if (scene.fridge[k]) { scene.pick = k; return } }
   }
   function take(t: Target, hands = false) {
     if (t === 'up' || t === 'down') return act(t)
@@ -263,6 +311,18 @@ export function createWorld(canvas: HTMLCanvasElement, o: Options) {
       net.send({ k: 'take', id: me.id, key: d.key })
       return share()
     }
+    if (t === 'meena') {
+      me.v = 0; me.d = meena.x < me.x ? -1 : 1
+      me.x = meena.x - me.d * 30 // a step back, so you can see each other
+      if (now() - scene.mooAt > 0.8) { scene.mooAt = now(); net.send({ k: 'moo', id: me.id }) }
+      return share()
+    }
+    if (t === 'milk') {
+      const k = nearestCow(me.x)
+      me.d = me.x < k.x ? 1 : -1; me.x = k.x - me.d * 38
+      return act('milk', hands)
+    }
+    if (t === 'fridge' && me.item) { scene.pick = me.item; stock(me.item, 1); me.item = null }
     const s = spotOf(t as Act)!
     me.x = s.x; me.d = s.d
     act(s.act, hands)
@@ -368,24 +428,76 @@ export function createWorld(canvas: HTMLCanvasElement, o: Options) {
   /** Fishing, the library and table tennis: whatever depends on time passing while you do it. */
   function activities() {
     const t = scene.t
-    if (me.act !== 'fish') scene.bite = false
-    else if (!scene.bite && t >= biteAt) { scene.bite = true; biteAt = t }
-    else if (scene.bite && t > biteAt + BITE) { scene.bite = false; biteAt = t + 2 + Math.random() * 3 }
-
     if (me.act === 'read' && !opened && t - me.at > 1.4 && o.hasPosts()) { opened = true; o.onRead() }
 
     if (isPing(me.act)) {
-      const due = rally.at + flight(rally)
-      if (rally.to && t > due + (rally.to === side() ? SWING : 1.5)) setRally({ to: null, wall: false, count: rally.count })
+      const due = rally.at + flight(rally), mine = side()
+      if (!rally.to) { /* waiting for a serve */ }
+      else if (rally.to === mine) { if (t > due + SWING) setRally({ to: null, solo: rally.solo, count: rally.count }) }
+      else if (rival()) { if (t > due + 1.5) setRally({ to: null, solo: false, count: rally.count }) }
+      // on your own, the practice partner returns it, and slips up more as the rally goes on
+      else if (t >= due && Math.random() > Math.min(0.3, 0.03 + rally.count * 0.008)) setRally({ to: mine, solo: true, count: rally.count + 1 })
+      else if (t >= due) setRally({ to: null, solo: true, count: rally.count })
     } else if ((rally.to || rally.count) && ![...others.values()].some((a) => isPing(a.act))) Object.assign(rally, { to: null, count: 0 })
   }
   const side = () => (me.act === 'pingL' ? 'L' : 'R')
+  /** Whether a visitor is on the other side of the table. */
+  const rival = () => { const act = side() === 'L' ? 'pingR' : 'pingL'; return [...others.values()].some((a) => a.act === act) }
+
+  function moveBirds(dt: number) {
+    birds.down = birds.down.map((p, i) => {
+      const wanted = scene.t < birds.until - 0.5 + i * 0.15 && (p > 0 || scene.t > birds.until - 4.4 + i * 0.15)
+      return Math.min(1, Math.max(0, p + (wanted ? dt : -dt) / 0.85))
+    })
+  }
+
+  function moveFish(dt: number) {
+    const t = scene.t, fishing = me.act === 'fish'
+    const hook = { x: me.x + me.d * HOOK.x - me.d * 7, y: HOOK.y }
+    scene.reel = reelAt ? Math.min(1, (t - reelAt) / REEL) : -1
+    if (reelAt && t - reelAt > REEL) stop() // begin() hands you the fish
+    if (!fishing || reelAt) { scene.bite = false; hunter = -1 }
+    else if (scene.bite) { if (t > biteAt + BITE) { scene.bite = false; hunter = -1; biteAt = t + 1.5 + Math.random() * 2.5 } }
+    else if (hunter < 0 && t >= biteAt) {
+      // the nearest one notices
+      const by = scene.fish.map((f, i) => [f.shy ? 1e4 : Math.abs(f.x - hook.x), i]).sort((a, b) => a[0] - b[0])[0]
+      if (by[0] < 1e4) hunter = by[1]
+    }
+    scene.fish.forEach((f, i) => {
+      if (i === hunter) {
+        const dx = hook.x - f.x, dy = hook.y - f.y, far = Math.hypot(dx, dy)
+        if (scene.bite) { f.x = hook.x + Math.sin(t * 26) * 0.8; f.y = hook.y - 1; return }
+        // quick at first, wary near the hook
+        const go = Math.min(far, (far > 26 ? 46 : 20) * dt)
+        if (far > 1.5) { f.x += (dx / far) * go; f.y += (dy / far) * go; if (Math.abs(dx) > 2) f.d = dx > 0 ? 1 : -1 }
+        else { f.d = me.d; scene.bite = true; biteAt = t }
+        return
+      }
+      f.shy = Math.max(0, f.shy - dt / 6)
+      const mid = (POND.left + POND.right) / 2, wide = 74 - i * 7
+      if (!o.reduceMotion) f.x += f.d * (9 + i * 2.5) * dt
+      if ((f.x - mid) * f.d > wide) f.d = f.d > 0 ? -1 : 1
+      f.y += (-13 - ((i * 7) % 17) * 0.8 - f.y) * Math.min(1, dt)
+    })
+  }
+
+  function moveCows(dt: number) {
+    cows.forEach((k, i) => {
+      const milker = [me, ...others.values()].find((a) => a.act === 'milk' && i < 2 && nearestCow(a.x + a.d * 38) === k)
+      k.walking = false
+      if (milker) { k.d = milker.d; return }
+      if (k === meena && scene.t - scene.mooAt < SAY_SECS) return
+      const gap = stroll(i) - k.x
+      if (Math.abs(gap) > 140) k.x += gap // back after the tab was asleep
+      else if (Math.abs(gap) > 0.05) { k.d = gap > 0 ? 1 : -1; k.x += k.d * Math.min(Math.abs(gap), COW_SPEED * 1.4 * dt); k.walking = true }
+    })
+  }
   function swing() {
     if (scene.t - swungAt < 0.3) return
     swungAt = scene.t
     const mine = side(), theirs = mine === 'L' ? 'R' : 'L'
-    const rival = [...others.values()].some((a) => a.act === `ping${theirs}`)
-    const next = (count: number) => setRally({ to: rival ? theirs : mine, wall: !rival, count })
+    const visitor = rival()
+    const next = (count: number) => setRally({ to: theirs, solo: !visitor, count })
     if (!rally.to) next(0)
     else if (rally.to === mine && Math.abs(scene.t - rally.at - flight(rally)) < SWING) next(rally.count + 1)
   }
@@ -430,9 +542,14 @@ export function createWorld(canvas: HTMLCanvasElement, o: Options) {
     if (v !== me.v) { me.v = v; if (v) me.d = v; share() }
   }
 
+  const NAMES: Record<Item, string> = { fish: 'fish', cooked: 'grilled fish', milk: 'milk' }
   function hint() {
     const { act: doing } = me
-    if (doing === 'fish') return scene.bite ? 'F  pull!' : 'wait for a bite     F  stop'
+    if (doing === 'fish') return reelAt ? '' : scene.bite ? 'F  pull!' : hunter >= 0 ? 'here comes one…     F  stop' : 'wait for a bite     F  stop'
+    if (doing === 'fridge') {
+      const kinds = ITEMS.filter((k) => scene.fridge[k])
+      return !kinds.length ? 'the fridge is empty     F  close' : `F  take the ${NAMES[scene.pick]}${kinds.length > 1 ? '     E  next' : ''}`
+    }
     if (doing === 'read') return o.hasPosts() ? 'opening the blog…' : 'no posts yet     F  stop'
     if (isPing(doing)) return !rally.to ? 'E  serve     F  stop' : rally.to === side() ? 'E  hit' : ''
     if (doing) return SECS[doing] === Infinity ? 'F  stop' : ''
@@ -441,17 +558,21 @@ export function createWorld(canvas: HTMLCanvasElement, o: Options) {
     if (riding()) return nearStairs ? "Moyna can't use the stairs     F  get off" : h === 'ball' ? 'hold E  aim     F  get off' : 'F  get off'
     const n = nearest(), kind = n?.startsWith('drop:') ? drops.find((d) => `drop:${d.key}` === n)?.kind : null
     const f = !n ? (h ? 'F  put down' : '')
-      : kind ? `F  pick up the ${kind === 'milk' ? 'milk' : 'fish'}`
+      : kind ? `F  pick up the ${NAMES[kind]}`
       : n === 'ball' ? 'F  pick up'
       : n === 'cat' ? (me.item ? 'F  give it to Kitty' : 'F  pick up Kitty')
       : n === 'horse' ? 'F  ride Moyna'
-      : n === 'garden' || n === 'milk' ? `hold F  ${spotOf(n)!.label}`
+      : n === 'meena' ? 'F  say hi to Meena'
+      : n === 'milk' ? 'hold F  milk the cow'
+      : n === 'fridge' && me.item ? 'F  put it in the fridge'
+      : n === 'garden' || n === 'grill' ? `hold F  ${spotOf(n)!.label}`
       : `F  ${spotOf(n as Act)!.label}`
     const e = h === 'ball' ? 'hold E  aim' : h === 'cat' ? 'E  pet' : h === 'cooked' ? 'E  eat' : h === 'milk' && inKitchen() ? 'E  drink' : ''
     if (!h && !n && !me.f) {
       if (Math.abs(me.x - spotOf('coffee')!.x) < REACH) return 'coffee needs milk, try the cows'
       if (Math.abs(me.x - spotOf('grill')!.x) < REACH) return 'catch a fish to grill'
     }
+    if (me.item && n !== 'fridge' && !me.f && Math.abs(me.x - spotOf('fridge')!.x) < 12) return `no room for more ${NAMES[me.item]}`
     return [e, f].filter(Boolean).join('     ')
   }
 
@@ -464,6 +585,7 @@ export function createWorld(canvas: HTMLCanvasElement, o: Options) {
     step(me, dt)
     for (const a of others.values()) { step(a, dt); if (t - a.seen > GONE) { others.delete(a.id); release(a.id) } }
     activities()
+    moveBirds(dt); moveFish(dt); moveCows(dt)
     moveHorse(dt); moveBall(dt); moveCat(dt)
     scene.actors = [me, ...others.values()]
     scene.aim = aimAt ? path() : null
@@ -503,9 +625,17 @@ export function createWorld(canvas: HTMLCanvasElement, o: Options) {
     net.send({ k: 'say', id: me.id, text })
   }
   /** F goes down. `click`: a button press that won't be followed by letting go. */
-  function use(click = false) {
+  function pressF(click = false) {
     if (isStairs(me.act)) return
-    if (me.act === 'fish' && scene.bite) { me.item = 'fish'; scene.bite = false; return stop() }
+    if (reelAt) return
+    if (me.act === 'fish' && scene.bite) {
+      // up it comes; another swims in from the deep end later
+      const f = scene.fish[hunter]
+      f.shy = 1; f.x = f.x > (POND.left + POND.right) / 2 ? POND.left + 45 : POND.right - 45; f.y = -26
+      hunter = -1; scene.bite = false; reelAt = scene.t; scene.reel = 0
+      return
+    }
+    if (me.act === 'fridge' && scene.fridge[scene.pick]) { me.item = scene.pick; stock(scene.pick, -1); return stop() }
     if (me.act) return stop()
     if (riding()) return dismount()
     const n = nearest()
@@ -526,12 +656,13 @@ export function createWorld(canvas: HTMLCanvasElement, o: Options) {
       return true
     },
     rename(name: string) { me.name = clip(name, NAME_MAX); share() },
-    use,
+    use: pressF,
     /** F comes up: watering and milking stop unless the bar was full. */
     unuse() { if (isHeld(me.act) && !auto) stop() },
     /** E goes down: aim the ball, hit, pet, eat or drink what you have, or call Kitty. */
     call() {
       if (isPing(me.act)) return swing()
+      if (me.act === 'fridge') return nextPick()
       if (me.act) return
       const h = carrying()
       if (h === 'ball') { aimAt = scene.t; me.v = 0; goal = null; share() }
@@ -557,10 +688,13 @@ export function createWorld(canvas: HTMLCanvasElement, o: Options) {
       const add = (t: Target, at: number, r: number) => things.push([t, Math.abs(at - x) / r])
       if (!ball.by && ball.f === f) add('ball', ball.x, 22)
       if (!cat.by && cat.f === f) add('cat', cat.x, 22)
-      if (!horse.by && !f) add('horse', horse.x, 32)
+      if (!f) {
+        if (!horse.by) add('horse', horse.x, 32)
+        add('meena', meena.x, 24); for (const k of cows.slice(0, 2)) add('milk', k.x, 30)
+      }
       for (const d of drops) if (d.f === f) add(`drop:${d.key}`, d.x, 16)
       const best = things.filter(([, d]) => d < 1).sort((a, b) => a[1] - b[1])[0]?.[0]
-      if (best && best === me.act) { if (isPing(me.act)) swing(); else if (scene.bite) use(); return }
+      if (best && best === me.act) { if (isPing(me.act)) swing(); else if (scene.bite || me.act === 'fridge') pressF(); return }
       goal = { x: clampX(x, f), f, then: best ?? null }
     },
     say,
@@ -573,7 +707,7 @@ export function createWorld(canvas: HTMLCanvasElement, o: Options) {
       else { held = 0; goal = null; aimAt = 0; if (me.v) { me.v = 0; share() } }
     },
     peek: () => structuredClone({
-      me, ball, cat, horse, drops, rally, bite: scene.bite, flowers: scene.flowers, swishAt: scene.swishAt,
+      me, ball, cat, horse, drops, rally, cows, birds, fish: scene.fish, reel: scene.reel, mooAt: scene.mooAt, fridge: scene.fridge, pick: scene.pick, bite: scene.bite, flowers: scene.flowers, swishAt: scene.swishAt,
       aim: scene.aim, hint: scene.hint, t: scene.t, due: rally.at + flight(rally), others: [...others.values()],
     }),
     destroy() {
