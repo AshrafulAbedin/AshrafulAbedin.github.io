@@ -1,7 +1,7 @@
 ---
 title: 06 Key things for my HelloPetuk
 date: 2026-12-28
-tags: []
+tags: [System Design]
 summary: 
 draft: true
 ---
