@@ -54,5 +54,5 @@ export const fmtDate = (d: string) => {
   return isNaN(t.getTime()) ? d : t.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })
 }
 
-export const assetUrl = (slug: string, href: string) =>
-  /^([a-z][a-z0-9+.-]*:|\/|#)/i.test(href) ? href : `${import.meta.env.BASE_URL}blog/${slug}/${href.replace(/^\.\//, '')}`
+export const assetUrl = (slug: string, href: string, assets = `${import.meta.env.BASE_URL}blog`) =>
+  /^([a-z][a-z0-9+.-]*:|\/|#)/i.test(href) ? href : `${assets}/${slug}/${href.replace(/^\.\//, '')}`

@@ -1,5 +1,6 @@
 import DOMPurify from 'dompurify'
 import { Marked } from 'marked'
+import { highlight } from '../highlight'
 import { assetUrl } from './posts'
 
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
@@ -12,9 +13,14 @@ const caption = (text: string, href: string, title?: string | null) => {
   return `<figcaption>${label} · <a href="${esc(href)}" target="_blank" rel="noopener">open</a> · <a href="${esc(href)}" download>download</a></figcaption>`
 }
 
-// ![caption](file) embeds whatever the file is: image, PDF, CSV table, video or audio.
-function embed(slug: string, href: string, title: string | null | undefined, text: string) {
-  const url = assetUrl(slug, href)
+const youtubeId = (url: string) =>
+  url.match(/^https?:\/\/(?:www\.|m\.)?(?:youtube\.com\/(?:watch\?(?:.*&)?v=|shorts\/|embed\/)|youtu\.be\/)([\w-]{11})/)?.[1]
+
+// ![caption](file) embeds whatever the file is: image, PDF, CSV table, video, audio or a YouTube link.
+function embed(url: string, title: string | null | undefined, text: string) {
+  const yt = youtubeId(url)
+  if (yt)
+    return `<figure class="embed embed-video"><iframe src="https://www.youtube-nocookie.com/embed/${yt}" title="${esc(text || 'YouTube video')}" loading="lazy" allowfullscreen></iframe>${text || title ? `<figcaption>${esc(title || text)}</figcaption>` : ''}</figure>`
   const e = ext(url)
   if (e === 'pdf')
     return `<figure class="embed embed-pdf"><iframe src="${esc(url)}#view=FitH" title="${esc(text || fileName(url))}" loading="lazy"></iframe>${caption(text, url, title)}</figure>`
@@ -28,14 +34,14 @@ function embed(slug: string, href: string, title: string | null | undefined, tex
   return title ? `<figure class="embed">${img}<figcaption>${esc(title)}</figcaption></figure>` : img
 }
 
-export function renderMarkdown(md: string, slug: string): string {
+export function renderMarkdown(md: string, slug: string, assets?: string): string {
   const marked = new Marked({
     gfm: true,
     breaks: false,
     renderer: {
-      image({ href, title, text }) { return embed(slug, href, title, text) },
+      image({ href, title, text }) { return embed(assetUrl(slug, href, assets), title, text) },
       link({ href, title, tokens }) {
-        const url = assetUrl(slug, href)
+        const url = assetUrl(slug, href, assets)
         const external = /^https?:/i.test(url)
         const t = title ? ` title="${esc(title)}"` : ''
         return `<a href="${esc(url)}"${t}${external ? ' target="_blank" rel="noopener"' : ''}>${this.parser.parseInline(tokens)}</a>`
@@ -47,7 +53,7 @@ export function renderMarkdown(md: string, slug: string): string {
       },
       code({ text, lang }) {
         const l = (lang ?? '').split(/\s/)[0]
-        return `<div class="code-block">${l ? `<span class="code-lang">${esc(l)}</span>` : ''}<pre><code>${esc(text)}</code></pre></div>`
+        return `<div class="code-block">${l ? `<span class="code-lang">${esc(l)}</span>` : ''}<pre><code>${highlight(text, l)}</code></pre></div>`
       },
       table(token) {
         const head = token.header.map((c) => `<th${c.align ? ` style="text-align:${c.align}"` : ''}>${this.parser.parseInline(c.tokens)}</th>`).join('')

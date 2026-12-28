@@ -1,20 +1,14 @@
-// The blog editor. Only bundled into `npm run dev`; the live site never ships it.
-import { useCallback, useEffect, useRef, useState, type ClipboardEvent, type DragEvent, type KeyboardEvent } from 'react'
+// The blog editor (#/write). See store.ts for where it saves.
+import { useCallback, useEffect, useRef, useState, type ClipboardEvent, type DragEvent, type FormEvent, type KeyboardEvent } from 'react'
+import { siteRepo } from '../data'
 import { Prose } from './Blog'
-import { parse, readingMinutes, serialize, type Meta } from './posts'
+import { fmtDate, parse, readingMinutes, serialize, type Meta } from './posts'
+import { devStore, forgetToken, githubStore, keepToken, savedToken, type Entry, type Store } from './store'
 
-type Entry = { slug: string; raw: string }
 type View = 'split' | 'write' | 'preview'
 
-const H = { 'X-Blog-Editor': '1' }
-const api = async <T,>(path: string, init: RequestInit = {}): Promise<T> => {
-  const res = await fetch(`/__blog/${path}`, { ...init, headers: { ...H, ...init.headers } })
-  const data = await res.json()
-  if (!res.ok) throw new Error(data.error ?? res.statusText)
-  return data as T
-}
-
-const today = () => new Date().toISOString().slice(0, 10)
+// today where you are, not in UTC
+const today = () => { const d = new Date(); return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10) }
 const slugify = (s: string) => s.toLowerCase().normalize('NFKD').replace(/[^\w\s-]/g, '').trim().replace(/[\s_]+/g, '-').replace(/-+/g, '-').slice(0, 80)
 const blankMeta = (): Meta => ({ title: '', date: today(), tags: [], summary: '', draft: true, cover: '' })
 const EMBED = /\.(png|jpe?g|gif|webp|avif|svg|pdf|csv|tsv|mp4|webm|mov|mp3|wav|ogg|m4a)$/i
@@ -22,7 +16,55 @@ const BACKUP = 'blog-editor-backup'
 
 type Doc = { slug: string; isNew: boolean; meta: Meta; body: string }
 
+/** On the live site: ask for a GitHub token once, then open the editor. */
 export default function Editor() {
+  const [store, setStore] = useState<Store | null>(() => {
+    if (import.meta.env.DEV) return devStore
+    const t = savedToken()
+    return t ? githubStore(t) : null
+  })
+  if (store) return <Desk store={store} onSignOut={() => { forgetToken(); setStore(null) }} />
+  return <Connect onStore={setStore} />
+}
+
+function Connect({ onStore }: { onStore(s: Store): void }) {
+  const [token, setToken] = useState('')
+  const [remember, setRemember] = useState(true)
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  const submit = async (e: FormEvent) => {
+    e.preventDefault()
+    const t = token.trim()
+    if (!t) return
+    setBusy(true); setError('')
+    try {
+      const s = githubStore(t)
+      await s.list()
+      keepToken(t, remember)
+      onStore(s)
+    } catch (err) { setError((err as Error).message); setBusy(false) }
+  }
+  return (
+    <section className="section blog connect">
+      <h1>Write a post</h1>
+      <p className="sub">This page is for the site's owner. Posts are saved to the GitHub repo, so it needs a token that can write there.</p>
+      <ol>
+        <li>Open <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noreferrer">GitHub's new token page</a>.</li>
+        <li>Under Repository access, choose Only select repositories, then <b>{siteRepo.repo.split('/')[1]}</b>.</li>
+        <li>Under Permissions, set <b>Contents</b> to <b>Read and write</b>. Leave the rest alone.</li>
+        <li>Generate the token and paste it here.</li>
+      </ol>
+      <form onSubmit={submit}>
+        <input className="blog-search mono" type="password" value={token} onChange={(e) => setToken(e.target.value)} placeholder="github_pat_…" aria-label="GitHub token" autoComplete="off" />
+        <label><input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} /> Stay connected in this browser</label>
+        <button className="btn" disabled={busy}>{busy ? 'Checking…' : 'Start writing'}</button>
+        {error && <p className="red" role="alert">{error}</p>}
+      </form>
+    </section>
+  )
+}
+
+function Desk({ store, onSignOut }: { store: Store; onSignOut(): void }) {
   const [list, setList] = useState<Entry[]>([])
   const [doc, setDoc] = useState<Doc>(() => {
     try { const b = JSON.parse(localStorage.getItem(BACKUP) ?? 'null'); if (b?.meta) return b } catch { /* ignore */ }
@@ -39,9 +81,9 @@ export default function Editor() {
   const dirty = saved === null ? Boolean(doc.meta.title.trim() || doc.body.trim()) : raw !== saved
   const slug = doc.isNew ? slugify(doc.meta.title) : doc.slug
 
-  const refresh = useCallback(() => api<Entry[]>('posts').then(setList).catch((e) => setStatus(`✗ ${e.message}`)), [])
+  const refresh = useCallback(() => store.list().then(setList).catch((e) => setStatus(`✗ ${e.message}`)), [store])
   useEffect(() => { refresh() }, [refresh])
-  useEffect(() => { document.title = 'write — blog editor' }, [])
+  useEffect(() => { document.title = 'Write · blog editor' }, [])
   useEffect(() => { localStorage.setItem(BACKUP, JSON.stringify(doc)) }, [doc])
   useEffect(() => {
     const warn = (e: BeforeUnloadEvent) => { if (dirty) e.preventDefault() }
@@ -49,7 +91,7 @@ export default function Editor() {
     return () => window.removeEventListener('beforeunload', warn)
   }, [dirty])
 
-  const flash = (s: string) => { setStatus(s); window.setTimeout(() => setStatus((c) => (c === s ? '' : c)), 3500) }
+  const flash = (s: string) => { setStatus(s); window.setTimeout(() => setStatus((c) => (c === s ? '' : c)), 6000) }
   const setMeta = (m: Partial<Meta>) => setDoc((d) => ({ ...d, meta: { ...d.meta, ...m } }))
   const setBody = (body: string) => setDoc((d) => ({ ...d, body }))
 
@@ -68,23 +110,30 @@ export default function Editor() {
     setSaved(null)
   }
 
-  const save = async () => {
+  /** draft: false publishes. Leave it out to keep the post as it is. */
+  const save = async (draft = doc.meta.draft) => {
+    if (busy) return
     if (!doc.meta.title.trim()) return flash('✗ give the post a title first')
     if (!slug) return flash('✗ the title needs at least one letter or number')
     if (doc.isNew && list.some((p) => p.slug === slug)) return flash(`✗ a post called "${slug}" already exists — change the title`)
+    const publishing = doc.meta.draft && !draft
+    // the date is the day it goes public
+    const meta = { ...doc.meta, draft, date: publishing || !doc.meta.date ? today() : doc.meta.date }
+    const next = serialize(meta, doc.body)
     setBusy(true)
     try {
-      await api(`posts/${slug}`, { method: 'PUT', body: raw })
-      setDoc((d) => ({ ...d, slug, isNew: false }))
-      setSaved(raw)
-      flash(`✓ saved posts/${slug}.md`)
+      await store.save(slug, next, draft ? 'draft' : publishing ? 'publish' : 'update')
+      setDoc((d) => ({ ...d, slug, isNew: false, meta: { ...d.meta, draft, date: meta.date } }))
+      setSaved(next)
+      flash(draft ? '✓ draft saved' : store.live ? '✓ published. It will be on the site in about a minute' : '✓ saved as published. Commit and push to put it on the site')
       refresh()
     } catch (e) { flash(`✗ ${(e as Error).message}`) } finally { setBusy(false) }
   }
 
   const remove = async () => {
     if (doc.isNew || !confirm(`Delete "${doc.meta.title}"? This removes posts/${doc.slug}.md and every file in public/blog/${doc.slug}/.`)) return
-    await api(`posts/${doc.slug}`, { method: 'DELETE' })
+    setBusy(true)
+    try { await store.remove(doc.slug) } catch (e) { return flash(`✗ ${(e as Error).message}`) } finally { setBusy(false) }
     setSaved(null)
     setDoc({ slug: '', isNew: true, meta: blankMeta(), body: '' })
     flash('✓ deleted')
@@ -133,7 +182,7 @@ export default function Editor() {
       const out: string[] = []
       for (const f of arr) {
         flash(`↑ uploading ${f.name} …`)
-        const { name } = await api<{ name: string }>(`upload/${slug}?name=${encodeURIComponent(f.name || 'pasted.png')}`, { method: 'POST', body: f })
+        const name = await store.upload(slug, f)
         const label = f.name.replace(/\.[^.]+$/, '').replace(/[-_]+/g, ' ') || 'image'
         out.push(EMBED.test(name) ? `![${label}](${name})` : `[${f.name}](${name})`)
       }
@@ -172,6 +221,7 @@ export default function Editor() {
     ['`', 'Inline code', () => wrap('`', '`', 'code')],
     ['{ }', 'Code block', () => replaceSel((sel) => ({ text: `\n\`\`\`python\n${sel || 'code'}\n\`\`\`\n`, select: [11, 11 + (sel || 'code').length] }))],
     ['link', 'Link (Ctrl+K)', link],
+    ['embed', 'Embed an image or YouTube video from a link', () => replaceSel(() => ({ text: '![caption](https://)', select: [11, 19] }))],
     ['❝', 'Quote', () => linePrefix('> ')],
     ['•', 'Bullet list', () => linePrefix('- ')],
     ['1.', 'Numbered list', () => linePrefix('1. ')],
@@ -198,7 +248,9 @@ export default function Editor() {
             )
           })}
         </div>
-        <a className="mono small dim" href="#/blog">→ view blog</a>
+        {store.live && <p className="small dim">Drafts stay off the site, but anyone can find them in your public repo.</p>}
+        <a className="small dim" href="#/blog">View blog</a>
+        {store.live && <button className="ed-del small" onClick={() => { if (confirmDiscard()) onSignOut() }}>Disconnect GitHub</button>}
       </aside>
 
       <div className="ed-main">
@@ -206,17 +258,16 @@ export default function Editor() {
           <input className="ed-title" placeholder="Post title" value={doc.meta.title} onChange={(e) => setMeta({ title: e.target.value })} />
           <div className="ed-fields mono">
             <label>slug <code>{slug || '—'}</code>{doc.isNew ? '' : ' 🔒'}</label>
-            <label>date <input type="date" value={doc.meta.date} onChange={(e) => setMeta({ date: e.target.value })} /></label>
+            <span>{doc.meta.draft ? 'dated the day you publish' : `published ${fmtDate(doc.meta.date)}`}</span>
             <label>tags <input placeholder="ml, cv, notes" value={doc.meta.tags.join(', ')} onChange={(e) => setMeta({ tags: e.target.value.split(',').map((t) => t.trim()).filter(Boolean) })} /></label>
             <label>cover <input placeholder="cover.png (optional)" value={doc.meta.cover} onChange={(e) => setMeta({ cover: e.target.value })} /></label>
-            <label className="ed-check"><input type="checkbox" checked={doc.meta.draft} onChange={(e) => setMeta({ draft: e.target.checked })} /> draft (hidden on live site)</label>
           </div>
           <input className="ed-summary" placeholder="One-line summary shown in the post list" value={doc.meta.summary} onChange={(e) => setMeta({ summary: e.target.value })} />
         </div>
 
         <div className="ed-toolbar">
           {tools.map(([label, title, fn]) => <button key={title} title={title} onMouseDown={(e) => e.preventDefault()} onClick={fn} className="mono">{label}</button>)}
-          <button className="mono ed-attach" title="Attach image, PDF, CSV, video… (or drag & drop / paste)" onClick={() => fileInput.current?.click()}>📎 attach</button>
+          <button className="mono ed-attach" title="Attach image, PDF, CSV, video… (or drag & drop / paste)" onClick={() => fileInput.current?.click()}>attach file</button>
           <input ref={fileInput} type="file" multiple hidden onChange={(e) => { if (e.target.files) upload(e.target.files); e.target.value = '' }} />
           <span className="ed-spacer" />
           <div className="ed-view">
@@ -242,7 +293,7 @@ export default function Editor() {
           {view !== 'write' && (
             <div className="ed-preview">
               <h1 className="ed-preview-title">{doc.meta.title || <span className="dim">Untitled</span>}</h1>
-              <Prose md={doc.body} slug={slug || '_'} />
+              <Prose md={doc.body} slug={slug || '_'} assets={store.assets} />
             </div>
           )}
         </div>
@@ -254,7 +305,10 @@ export default function Editor() {
           {!doc.isNew && <button className="ed-del" onClick={remove}>delete</button>}
           {!doc.isNew && <a className="dim" href={`#/blog/${doc.slug}`}>view ↗</a>}
           <span className={dirty ? 'amber' : 'dim'}>{dirty ? '● unsaved' : 'saved'}</span>
-          <button className="btn btn-sm" onClick={save} disabled={busy}>save <kbd>Ctrl S</kbd></button>
+          {doc.meta.draft
+            ? <button className="btn btn-sm btn-quiet" onClick={() => save()} disabled={busy}>Save draft</button>
+            : <button className="btn btn-sm btn-quiet" onClick={() => save(true)} disabled={busy}>Unpublish</button>}
+          <button className="btn btn-sm" onClick={() => save(false)} disabled={busy}>{doc.meta.draft ? 'Publish' : 'Update'}</button>
         </div>
       </div>
     </div>

@@ -6,16 +6,16 @@ import { visuals } from './Visuals'
 export function ProjectCard({ p, big, visual = big }: { p: Project; big?: boolean; visual?: boolean }) {
   const Visual = visual ? visuals[p.id] : undefined
   return (
-    <article id={`p-${p.id}`} className={`card project reveal ${big ? 'big' : ''} ${p.status}`}>
+    <article id={`p-${p.id}`} className={`card project ${big ? 'big' : ''} ${p.status}`}>
       <div className="mini-term mono" aria-hidden="true">
-        <div className="mini-bar"><span /><span /><span /><em>{p.id}</em></div>
+        <div className="mini-bar">{p.id}</div>
         {(Visual ? p.preview.slice(0, 3) : p.preview).map((l, i) => <div key={i} className="mini-ln">{l || '\u00a0'}</div>)}
         {Visual && <div className="visual"><Visual /></div>}
       </div>
       <div className="project-body">
         <div className="project-top">
           {p.status === 'ongoing'
-            ? <span className="badge live"><span className="pulse" /> {p.stage ?? 'in progress'}</span>
+            ? <span className="badge live">{p.stage ?? 'in progress'}</span>
             : <span className="badge">shipped</span>}
           {p.context && <span className="ctx mono">{p.context}</span>}
         </div>
@@ -27,7 +27,7 @@ export function ProjectCard({ p, big, visual = big }: { p: Project; big?: boolea
         <div className="links">
           {p.repo && <a href={p.repo} target="_blank" rel="noreferrer"><Icon name="github" size={16} /> source</a>}
           {p.demo && <a href={p.demo} target="_blank" rel="noreferrer"><Icon name="external" size={16} /> live demo</a>}
-          {!p.repo && !p.demo && <span className="dim mono">repo coming soon</span>}
+          {!p.repo && <span className="dim mono">{p.sourceNote ?? 'repo coming soon'}</span>}
         </div>
       </div>
     </article>
@@ -173,7 +173,6 @@ export function Deck({ items }: { items: Project[] }) {
           </div>
         ))}
         <div className={`deck-end card ${done ? 'show' : ''}`} aria-hidden={!done}>
-          <p className="mono cmd"><span className="green">❯</span> echo $LIKED</p>
           <h3>{liked.length === 0 ? 'Tough crowd.' : liked.length === items.length ? 'You liked all of them!' : `You liked ${liked.length} of ${items.length}.`}</h3>
           {liked.length > 0 ? (
             <ul className="deck-liked">
@@ -184,10 +183,10 @@ export function Deck({ items }: { items: Project[] }) {
                 </li>
               ))}
             </ul>
-          ) : <p className="sub">Nothing caught your eye? Maybe the GitHub feed below will.</p>}
+          ) : <p className="sub">Nothing caught your eye? The rest is on my GitHub.</p>}
           <div className="cta">
-            <button className="btn" onClick={restart} tabIndex={done ? 0 : -1}>↺ shuffle again</button>
-            <a className="btn btn-ghost" href="#contact" tabIndex={done ? 0 : -1}>let's talk →</a>
+            <button className="btn" onClick={restart} tabIndex={done ? 0 : -1}>Start over</button>
+            <a className="btn btn-ghost" href="#contact" tabIndex={done ? 0 : -1}>Contact me</a>
           </div>
         </div>
       </div>

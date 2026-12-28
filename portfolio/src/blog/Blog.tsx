@@ -31,8 +31,8 @@ async function fillCsv(el: HTMLElement, signal: AbortSignal) {
 }
 
 /** Rendered Markdown. CSV embeds are fetched and turned into tables after render. */
-export function Prose({ md, slug }: { md: string; slug: string }) {
-  const html = useMemo(() => renderMarkdown(md, slug), [md, slug])
+export function Prose({ md, slug, assets }: { md: string; slug: string; assets?: string }) {
+  const html = useMemo(() => renderMarkdown(md, slug, assets), [md, slug, assets])
   const ref = useRef<HTMLDivElement>(null)
   useEffect(() => {
     const ac = new AbortController()
@@ -73,14 +73,13 @@ export function BlogIndex() {
   return (
     <section className="section blog">
       <div className="sec-head">
-        <p className="cmd mono"><span className="green">$</span> cat ~/blog/*.md | less</p>
-        <h2>Writing</h2>
+        <h1>Writing</h1>
         <p className="sub">Notes on things I'm building, learning and breaking.</p>
       </div>
 
       {posts.length > 0 && (
         <div className="blog-tools">
-          <input className="blog-search mono" placeholder="grep posts…" value={query} onChange={(e) => setQuery(e.target.value)} aria-label="Search posts" />
+          <input className="blog-search mono" placeholder="Search posts" value={query} onChange={(e) => setQuery(e.target.value)} aria-label="Search posts" />
           {tags.length > 0 && (
             <div className="tags">
               <button className={`tag ${!tag ? 'on' : ''}`} onClick={() => setTag(null)}>all</button>
@@ -102,8 +101,8 @@ export function BlogIndex() {
             </div>
           </a>
         ))}
-        {posts.length === 0 && <p className="dim mono">no posts yet. first one's coming soon.</p>}
-        {posts.length > 0 && shown.length === 0 && <p className="dim mono">no posts match.</p>}
+        {posts.length === 0 && <p className="dim mono">Nothing published yet.</p>}
+        {posts.length > 0 && shown.length === 0 && <p className="dim mono">No posts match.</p>}
       </div>
     </section>
   )
@@ -112,7 +111,7 @@ export function BlogIndex() {
 export function BlogPost({ slug }: { slug: string }) {
   const i = posts.findIndex((p) => p.slug === slug)
   const p = posts[i]
-  useEffect(() => { if (p) document.title = `${p.title} — Ashraful Abedin` }, [p])
+  useEffect(() => { if (p) document.title = `${p.title} · Ashraful Abedin` }, [p])
   if (!p) {
     return (
       <section className="section blog">

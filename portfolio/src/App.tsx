@@ -1,15 +1,17 @@
 import { lazy, Suspense, useEffect, useState } from 'react'
-import { Contact, Footer, GitHubFeed, Hero, Nav, Projects, Stack } from './components/Sections'
-import { TownSquare } from './components/TownSquare'
-import { useReveal } from './hooks'
+import { Contact, Footer, Hero, Nav, Projects, Stack } from './components/Sections'
+import { Code } from './components/Code'
+import { House } from './components/House'
 
-// The editor (and the dev API it talks to) only exists under `npm run dev`.
-// In a production build this is `null`, so the editor code is never shipped.
 // The blog (Markdown renderer + posts) loads only when someone opens it.
 const BlogIndex = lazy(() => import('./blog/Blog').then((m) => ({ default: m.BlogIndex })))
 const BlogPost = lazy(() => import('./blog/Blog').then((m) => ({ default: m.BlogPost })))
 
-const Editor = import.meta.env.DEV ? lazy(() => import('./blog/Editor')) : null
+// If it can't load, the home page does without it.
+const Latest = lazy(() => import('./blog/Latest').catch(() => ({ default: () => null })))
+
+// Saves to disk under `npm run dev`. On the live site it asks for a GitHub token and commits.
+const Editor = lazy(() => import('./blog/Editor'))
 
 const TITLE = document.title
 
@@ -26,7 +28,6 @@ function useHash() {
 }
 
 function Home({ hash }: { hash: string }) {
-  useReveal()
   useEffect(() => {
     document.title = TITLE
     const id = hash.slice(1)
@@ -38,10 +39,11 @@ function Home({ hash }: { hash: string }) {
     <>
       <Hero />
       <Projects />
-      <GitHubFeed />
+      <House />
+      <Code />
+      <Suspense fallback={null}><Latest /></Suspense>
       <Stack />
       <Contact />
-      <TownSquare />
     </>
   )
 }
@@ -56,10 +58,10 @@ export default function App() {
   let content
   if (page === 'blog' && route[1]) content = <BlogPost slug={route[1]} />
   else if (page === 'blog') content = <BlogIndex />
-  else if (page === 'write' && Editor) content = <Editor />
+  else if (page === 'write') content = <Editor />
   else content = <Home hash={page ? '' : hash} />
 
-  const wide = page === 'write' && Editor
+  const wide = page === 'write'
   return (
     <>
       <div className="bg-grid" aria-hidden="true" />

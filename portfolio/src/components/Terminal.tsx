@@ -32,8 +32,9 @@ const HELP: [string, string][] = [
   ['skills', 'what I work with'],
   ['contact', 'ways to reach me'],
   ['blog', 'read my writing'],
+  ['house', 'walk around my house'],
   ['resume', 'open my resume'],
-  ['goto <section>', 'about · projects · github · stack · contact'],
+  ['goto <section>', 'about, projects, house, code, stack, contact'],
   ['neofetch', 'system info'],
   ['clear', 'clear the screen'],
 ]
@@ -57,10 +58,10 @@ function run(raw: string): ReactNode | 'CLEAR' {
       )
     case 'open': case 'cd': {
       const p = projects.find((x) => x.id === arg || x.name.toLowerCase() === arg)
-      if (!p) return <span className="red">no such project: {arg || '(empty)'} — try `projects`</span>
+      if (!p) return <span className="red">no such project: {arg || '(empty)'}. try `projects`</span>
       if (p.repo) { open(p.repo); return <span>opening <span className="amber">{p.repo}</span> …</span> }
       window.dispatchEvent(new CustomEvent('deck-show', { detail: p.id })); scrollTo('projects')
-      return <span>{p.name} is still being built — scrolled you to it.</span>
+      return <span>{p.name} has no public repo, so I scrolled you to its card.</span>
     }
     case 'skills': case 'stack':
       return <div className="grid2">{skills.map((s) => (<Fragment key={s.group}><span className="green">{s.group}</span><span>{s.items.join(', ')}</span></Fragment>))}</div>
@@ -72,10 +73,12 @@ function run(raw: string): ReactNode | 'CLEAR' {
         </div>
       )
     case 'blog': window.location.hash = '#/blog'; return <span>opening blog …</span>
+    case 'house': scrollTo('house'); return <span>door's open.</span>
+    case 'write': window.location.hash = '#/write'; return <span>opening editor …</span>
     case 'resume': case 'cv': open(profile.resume); return <span>opening resume …</span>
     case 'github': open(`https://github.com/${profile.githubUser}`); return <span>opening github …</span>
     case 'goto': {
-      const ok = ['about', 'projects', 'github', 'stack', 'contact']
+      const ok = ['about', 'projects', 'house', 'code', 'stack', 'contact']
       if (!ok.includes(arg)) return <span className="red">goto: pick one of {ok.join(', ')}</span>
       scrollTo(arg); return <span>→ {arg}</span>
     }
@@ -86,11 +89,11 @@ function run(raw: string): ReactNode | 'CLEAR' {
     case 'rm': return <span className="red">nice try.</span>
     case 'vim': case 'nvim': return <span>you're already in a terminal portfolio. to exit vim, type <span className="amber">:q!</span> (and pray)</span>
     case 'exit': return <span className="dim">there is no escape. there is no place like 127.0.0.1.</span>
-    default: return <span><span className="red">command not found: {cmd}</span> <span className="dim">— type `help`</span></span>
+    default: return <span><span className="red">command not found: {cmd}</span><span className="dim">. Type `help`.</span></span>
   }
 }
 
-const COMPLETIONS = ['help', 'about', 'projects', 'open ', 'skills', 'contact', 'resume', 'blog', 'goto ', 'neofetch', 'clear', 'github', 'sudo hire-me']
+const COMPLETIONS = ['help', 'about', 'projects', 'open ', 'skills', 'contact', 'resume', 'blog', 'house', 'goto ', 'neofetch', 'clear', 'github', 'sudo hire-me']
 
 export function Terminal() {
   const idRef = useRef(2)
@@ -140,7 +143,6 @@ export function Terminal() {
   return (
     <div className="term" onClick={() => window.getSelection()?.toString() || input.current?.focus({ preventScroll: true })}>
       <div className="term-bar">
-        <span className="dot r" /><span className="dot y" /><span className="dot g" />
         <span className="term-title">fardin@iut: ~</span>
         <kbd className="term-kbd" title="Press / to focus">/</kbd>
       </div>
