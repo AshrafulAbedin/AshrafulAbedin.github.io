@@ -193,8 +193,8 @@ export const spokenLanguages = 'Bengali (native) · English (fluent) · French (
 // add slips, never read them. Never paste the "secret" or "service_role" key here.
 // While these are empty, visitors can't see each other and the slip box opens an email instead.
 export const backend = {
-  url: '', // https://xxxx.supabase.co
-  key: '', // the publishable key (sb_publishable_...) or the older "anon" key
+  url: 'https://fxteuceszdfrtpuagmhw.supabase.co',
+  key: 'sb_publishable_fG04hESqg3gQuK9Y4SBQUw_iK3lzdQx', // publishable, safe to be public
 }
 
 // Where the blog editor publishes when you write from the live site.
