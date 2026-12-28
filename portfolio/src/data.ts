@@ -46,6 +46,7 @@ export type Project = {
   demo?: string
   context?: string
   sourceNote?: string // shown instead of the source link when there's no public repo
+  image?: string // screenshot in /public/projects, shown at the top of the card
   preview: string[] // a few lines drawn in the card's mini terminal
 }
 
@@ -66,6 +67,7 @@ export const projects: Project[] = [
     tech: ['React', 'TypeScript', 'PostgreSQL', 'Cloudflare Workers', 'Neon', 'Tailwind CSS'],
     repo: 'https://github.com/AshrafulAbedin/Kollyan-Fund',
     demo: 'https://kollyanfund.pages.dev',
+    image: 'projects/kollyan-fund.webp',
     preview: ["insert into payments (month, status)", "  values ('2026-06-01', 'paid');", 'ERROR: OVERDUE_FIRST: 2026-05-01', '', '-- May has to be paid before June'],
   },
   {
@@ -83,6 +85,7 @@ export const projects: Project[] = [
     ],
     tech: ['Rust', 'Tauri', 'JavaScript', 'HTML', 'CSS'],
     sourceNote: 'source is private',
+    image: 'projects/salahontime.webp',
     preview: ['every 5s:', '  now  = absolute instant', '  next = first prayer after now', '  late by minutes? skip it', '  else notify()'],
   },
   {
@@ -100,6 +103,7 @@ export const projects: Project[] = [
     ],
     tech: ['Python', 'FastAPI', 'Celery', 'PostgreSQL', 'Redis', 'OpenCV', 'Docker'],
     repo: 'https://github.com/AshrafulAbedin/DocAudit',
+    image: 'projects/docaudit.webp',
     preview: ['pdf | scan | xlsx', '  -> segment -> extract', '  -> verify every quote', '  -> normalize -> validate', '  -> review what looks wrong'],
   },
   {

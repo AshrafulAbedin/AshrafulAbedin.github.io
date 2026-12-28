@@ -57,7 +57,6 @@ export function SlipBox({ open, onClose }: { open: boolean; onClose(): void }) {
   return (
     <dialog ref={dialog} className={`slipbox ${state}`} onClose={closed} onClick={(e) => { if (e.target === dialog.current) dialog.current?.close() }} aria-label="Slip box">
       <div className="slipbox-in">
-        <button className="slipbox-x" onClick={() => dialog.current?.close()} aria-label="Close">✕</button>
         <div className="slip-window">
           <form className="slip" onSubmit={submit} noValidate inert={state === 'sent'}>
             <label>From <input value={name} onChange={(e) => setName(e.target.value)} maxLength={60} autoComplete="name" placeholder="your name" /></label>
@@ -71,6 +70,7 @@ export function SlipBox({ open, onClose }: { open: boolean; onClose(): void }) {
           <p role="status">{error || (state === 'sent' ? `Got it, ${name.trim()}. Thank you.` : 'Only Fardin opens this box.')}</p>
           {state === 'sent' && <button className="btn btn-ghost" onClick={() => { setState('writing'); setMessage('') }}>Write another</button>}
         </div>
+        <button className="slipbox-x" onClick={() => dialog.current?.close()} aria-label="Close">✕</button>
       </div>
     </dialog>
   )

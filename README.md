@@ -10,7 +10,7 @@ Personal site of **Md. Ashraful Abedin (Fardin)**: Software Engineering student 
 
 - **Interactive terminal**: the hero is a working shell. Try `help`, `projects`, `open quickplot`, `skills`, `blog` or `sudo hire-me`. Press `/` anywhere to focus it. It has history (↑/↓) and Tab completion.
 - **Swipeable projects**: projects come as a card stack. Drag right to like, left to skip, or use the buttons or ← → keys. The last card lists what you liked.
-- **A house you can walk around**: brew coffee, use the laptop, shower, shoot hoops, water the garden, feed the birds, pet the cat. Visitors see each other live and can chat. Messages last a few seconds and are never stored.
+- **Chill**: a small hand-drawn place to hang out. `F` uses things and picks up the ball or the cat, `E` calls the cat or aims a shot, holding `F` in the garden grows flowers. Visitors see each other live, can set a name and can chat. Messages last a few seconds and are never stored.
 - **Slip box**: anyone can leave a private note with their name on it.
 - **Read the code**: real excerpts from public repos.
 - **Blog**: Markdown posts that can embed images, PDFs, CSV tables, video, audio and YouTube.

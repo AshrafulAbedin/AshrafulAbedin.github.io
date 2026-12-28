@@ -21,7 +21,6 @@ export function Code() {
           ))}
         </div>
         <div className="reader-main" role="tabpanel" id="reader-code" aria-labelledby={`file-${i}`}>
-          <p className="reader-note">{s.note}</p>
           <pre className="reader-code" tabIndex={0} key={s.path}><code dangerouslySetInnerHTML={{ __html: highlight(s.code, s.lang) }} /></pre>
           <a className="reader-link mono" href={s.href} target="_blank" rel="noreferrer">{s.path} ↗</a>
         </div>

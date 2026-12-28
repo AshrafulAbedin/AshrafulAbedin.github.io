@@ -55,4 +55,33 @@ export function TypingVisual() {
   )
 }
 
-export const visuals: Record<string, () => React.JSX.Element> = { quickplot: PlotVisual, typedrift: TypingVisual }
+// 21 hand landmarks: wrist, then four points per finger
+const HAND = [[70, 116], [50, 102], [36, 86], [26, 72], [16, 60], [54, 66], [48, 42], [45, 26], [42, 12], [70, 62], [70, 36], [70, 18], [70, 4], [85, 66], [91, 42], [94, 26], [97, 12], [98, 76], [109, 58], [116, 46], [122, 35]]
+const BONES = [[0, 1, 2, 3, 4], [0, 5, 6, 7, 8], [9, 10, 11, 12], [13, 14, 15, 16], [0, 17, 18, 19, 20], [5, 9, 13, 17]]
+
+/** Sign language: a tracked hand on one side, Bangla on the other. */
+export function HandVisual() {
+  return (
+    <svg className="plot" viewBox="0 0 340 122" role="img" aria-label="Hand landmarks being turned into Bangla text">
+      {BONES.map((b) => <polyline key={b.join()} points={b.map((i) => HAND[i].join()).join(' ')} className="bone" />)}
+      {HAND.map(([x, y]) => <circle key={`${x},${y}`} cx={x} cy={y} r={3} className="root" />)}
+      <path d="M150 62H188" className="link" />
+      <text x={262} y={78} textAnchor="middle" className="bangla">বাংলা</text>
+    </svg>
+  )
+}
+
+/** Drowsiness: the eye points being measured, and the openness signal dropping as the eye closes. */
+export function EyeVisual() {
+  return (
+    <svg className="plot" viewBox="0 0 340 122" role="img" aria-label="Eye landmarks and a falling eye-openness signal">
+      <path d="M14 60Q42 22 72 22T130 60Q102 92 72 92T14 60Z" className="bone" />
+      <circle cx={72} cy={57} r={21} className="bone" /><circle cx={72} cy={57} r={8} className="pupil" />
+      {[[14, 60], [48, 27], [98, 29], [130, 60], [98, 87], [48, 86]].map(([x, y]) => <circle key={`${x},${y}`} cx={x} cy={y} r={3.2} className="root" />)}
+      <line x1={160} x2={330} y1={84} y2={84} className="df" />
+      <path d="M160 40H190L195 92L200 40H232L238 92L245 42H262Q276 44 284 96H330" className="f" pathLength={1} />
+    </svg>
+  )
+}
+
+export const visuals: Record<string, () => React.JSX.Element> = { quickplot: PlotVisual, typedrift: TypingVisual, bdsl: HandVisual, drowsiness: EyeVisual }

@@ -1,358 +1,260 @@
-// All the drawing for the house scene. World units: x runs along the ground, y is down, G is ground level.
-import type { Act } from './net'
+// All the drawing for the scene: thin ink lines on paper, small stick figures, one accent colour for you.
+// World units: x runs along the ground, y is height above it.
+import { FLOWERS_MAX, type Act, type BallState, type CatState } from './net'
 
-export const H = 430
-export const G = 340
-export const MIN_X = 130
-export const MAX_X = 2720
+export const H = 270
+export const G = 218          // where the ground line sits, from the top
+export const MIN_X = 30
+export const MAX_X = 1700
+export const BALL_R = 6
+export const HOOP = { board: 118, rim: 122, tip: 146, y: 94 }
+export const HOLD_SECS = 5
 
-export type Spot = { act: Act; x: number; d: -1 | 1; label: string; short: string; secs: number }
-/** secs = Infinity: keeps going until you walk away. */
+export type Spot = { act: Act; x: number; d: -1 | 1; at: number; label: string; secs: number }
+/** x: where you stand. at: where the thing itself is. secs = Infinity: until you stop. */
 export const SPOTS: Spot[] = [
-  { act: 'ball', x: 540, d: -1, label: 'Shoot a hoop', short: 'Basketball', secs: 2.4 },
-  { act: 'birds', x: 745, d: 1, label: 'Feed the birds', short: 'Birds', secs: 5.5 },
-  { act: 'slip', x: 925, d: 1, label: 'Drop a slip', short: 'Slip box', secs: 0.5 },
-  { act: 'coffee', x: 1135, d: 1, label: 'Brew coffee', short: 'Coffee', secs: 4.5 },
-  { act: 'laptop', x: 1412, d: 1, label: 'Use the laptop', short: 'Laptop', secs: Infinity },
-  { act: 'shower', x: 1762, d: 1, label: 'Take a shower', short: 'Shower', secs: Infinity },
-  { act: 'garden', x: 2000, d: 1, label: 'Water the garden', short: 'Garden', secs: 4.5 },
-  { act: 'cat', x: 2368, d: 1, label: 'Pet the cat', short: 'Cat', secs: 4.5 },
-  { act: 'bench', x: 2560, d: 1, label: 'Sit on the bench', short: 'Bench', secs: Infinity },
+  { act: 'bench', x: 420, d: 1, at: 420, label: 'sit', secs: Infinity },
+  { act: 'birds', x: 530, d: 1, at: 562, label: 'feed the birds', secs: 5.5 },
+  { act: 'slip', x: 672, d: 1, at: 690, label: 'drop a slip', secs: 0.4 },
+  { act: 'coffee', x: 842, d: 1, at: 862, label: 'brew coffee', secs: 4.5 },
+  { act: 'laptop', x: 1000, d: 1, at: 1024, label: 'use the laptop', secs: Infinity },
+  { act: 'shower', x: 1160, d: 1, at: 1160, label: 'take a shower', secs: Infinity },
+  { act: 'garden', x: 1308, d: 1, at: 1340, label: 'hold to water', secs: HOLD_SECS },
 ]
 export const spotOf = (act: Act) => SPOTS.find((s) => s.act === act)!
 
 export type Actor = {
-  id: string; me: boolean
+  id: string; me: boolean; name: string
   x: number; y: number; vy: number
   v: -1 | 0 | 1; d: -1 | 1
   err: number            // distance still to blend in after a network correction
-  act: Act | null; at: number; ok: boolean
+  act: Act | null; at: number
   mug: number            // carrying coffee until this time
   say: string; sayAt: number
   seen: number
-  shirt: string; skin: string; hair: string
 }
-export type Scene = { t: number; ambient: number; actors: Actor[]; hoops: number; growth: number }
+export type Scene = {
+  t: number; ambient: number; actors: Actor[]
+  ball: BallState; cat: CatState & { d: -1 | 1; running: boolean; purr: number }
+  flowers: number; bloomAt: number; swishAt: number
+  aim: [number, number][] | null
+  hint: string
+}
 
 export const SAY_SECS = 3.5
-const INK = '#1c1a17', PAPER = '#efe7d6', WOOD = '#a47c50', WOOD_D = '#7d5b38'
-const RED = '#bc3b38', GREEN = '#4f7a4c', GREEN_D = '#3a5f3b', BLUE = '#5f7fa3', TILE = '#c9d6d3'
+const PAPER = '#e4d9c1', INK = '#1c1a17', PROP = '#5d503c', FAINT = 'rgba(93,80,60,.45)', LEAF = '#6b5c43', RED = '#bc3b38'
 const FONT = "'Schibsted Grotesk', system-ui, sans-serif"
 
 type C = CanvasRenderingContext2D
-
-function box(c: C, x: number, y: number, w: number, h: number, fill: string, r = 0, lw = 2) {
-  c.beginPath(); c.roundRect(x, y, w, h, r); c.fillStyle = fill; c.fill()
-  if (lw) { c.strokeStyle = INK; c.lineWidth = lw; c.stroke() }
+/** Polyline in world coordinates. */
+function line(c: C, pts: number[], color = PROP, w = 1.4) {
+  c.beginPath(); c.moveTo(pts[0], G - pts[1])
+  for (let i = 2; i < pts.length; i += 2) c.lineTo(pts[i], G - pts[i + 1])
+  c.strokeStyle = color; c.lineWidth = w; c.stroke()
 }
-function line(c: C, pts: number[], color = INK, lw = 2) {
-  c.beginPath(); c.moveTo(pts[0], pts[1])
-  for (let i = 2; i < pts.length; i += 2) c.lineTo(pts[i], pts[i + 1])
-  c.strokeStyle = color; c.lineWidth = lw; c.stroke()
+function ring(c: C, x: number, y: number, r: number, color = PROP, fill?: string, w = 1.4) {
+  c.beginPath(); c.arc(x, G - y, r, 0, 7)
+  if (fill) { c.fillStyle = fill; c.fill() }
+  c.strokeStyle = color; c.lineWidth = w; c.stroke()
 }
-function dot(c: C, x: number, y: number, r: number, fill: string, lw = 0) {
-  c.beginPath(); c.arc(x, y, r, 0, 7); c.fillStyle = fill; c.fill()
-  if (lw) { c.strokeStyle = INK; c.lineWidth = lw; c.stroke() }
+function rect(c: C, x: number, y: number, w: number, h: number, fill?: string, color = PROP) {
+  if (fill) { c.fillStyle = fill; c.fillRect(x, G - y - h, w, h) }
+  c.strokeStyle = color; c.lineWidth = 1.4; c.strokeRect(x, G - y - h, w, h)
 }
-function poly(c: C, pts: number[], fill: string, lw = 2) {
-  c.beginPath(); c.moveTo(pts[0], pts[1])
-  for (let i = 2; i < pts.length; i += 2) c.lineTo(pts[i], pts[i + 1])
-  c.closePath(); c.fillStyle = fill; c.fill()
-  if (lw) { c.strokeStyle = INK; c.lineWidth = lw; c.stroke() }
-}
-/** Puffs that rise and fade: steam and chimney smoke. */
-function puffs(c: C, x: number, y: number, t: number, n: number, rise: number, size: number, color = '255,252,244') {
-  for (let i = 0; i < n; i++) {
-    const p = (t * 0.45 + i / n) % 1
-    dot(c, x + Math.sin(p * 6 + i * 2) * size * 0.8, y - p * rise, size * (0.5 + p), `rgba(${color},${0.6 * (1 - p)})`)
-  }
-}
+const noise = (i: number) => { const s = Math.sin(i * 127.1) * 43758.5453; return s - Math.floor(s) }
 const mix = (a: number, b: number, p: number) => a + (b - a) * Math.min(1, Math.max(0, p))
 const ease = (p: number) => { const q = Math.min(1, Math.max(0, p)); return q * q * (3 - 2 * q) }
-const noise = (i: number) => { const s = Math.sin(i * 127.1) * 43758.5453; return s - Math.floor(s) }
-
-/** Seconds since the longest-running actor started this activity, or -1. */
 const since = (s: Scene, act: Act) => s.actors.reduce((m, a) => (a.act === act ? Math.max(m, s.t - a.at) : m), -1)
 
-function tree(c: C, x: number, h: number, k: number) {
-  line(c, [x, G, x, G - h * 0.55], WOOD_D, 9)
-  line(c, [x, G - h * 0.4, x + 16, G - h * 0.58], WOOD_D, 5)
-  const col = k % 2 ? '#7c8a55' : '#6b7d4c'
-  dot(c, x - 20, G - h * 0.62, 27, col, 2); dot(c, x + 24, G - h * 0.64, 25, col, 2); dot(c, x, G - h * 0.82, 33, col, 2)
-  c.fillStyle = col; c.fillRect(x - 20, G - h * 0.78, 40, h * 0.2)
+/** A wisp of steam or smoke: one wavy line that drifts up. */
+function wisp(c: C, x: number, y: number, t: number, h: number, color = FAINT) {
+  c.beginPath()
+  for (let i = 0; i <= 10; i++) { const p = i / 10, px = x + Math.sin(p * 7 - t * 2.4) * 3 * p; if (i) c.lineTo(px, G - y - p * h); else c.moveTo(px, G - y) }
+  c.strokeStyle = color; c.lineWidth = 1.3; c.stroke()
 }
 
-function backdrop(c: C, cam: number, w: number, t: number) {
-  const sky = c.createLinearGradient(0, 0, 0, G)
-  sky.addColorStop(0, '#cbd3c4'); sky.addColorStop(1, '#eadfc4')
-  c.fillStyle = sky; c.fillRect(0, 0, w, H)
-  dot(c, w * 0.78 - cam * 0.03 + 40, 74, 25, '#e6b25c')
-  for (let i = 0; i < 6; i++) {
-    const span = w + 500
-    const x = ((((i * 430 + t * 5 - cam * 0.12) % span) + span) % span) - 200
-    const y = 46 + noise(i + 3) * 60
-    c.fillStyle = 'rgba(255,250,238,.75)'
-    c.beginPath(); c.ellipse(x, y, 46, 12, 0, 0, 7); c.ellipse(x + 26, y - 9, 26, 13, 0, 0, 7); c.fill()
-  }
-  for (const [par, base, amp, col] of [[0.25, 236, 26, '#b9bd98'], [0.5, 282, 18, '#a3aa7e']] as const) {
-    c.beginPath(); c.moveTo(0, G)
-    for (let x = 0; x <= w + 16; x += 16) {
-      const wx = x + cam * par
-      c.lineTo(x, base + Math.sin(wx / 170) * amp + Math.sin(wx / 71) * amp * 0.35)
-    }
-    c.lineTo(w + 16, G); c.closePath(); c.fillStyle = col; c.fill()
-  }
+function cloud(c: C, x: number, y: number, k: number) {
+  c.save(); c.translate(x, y); c.scale(k, k); c.beginPath(); c.moveTo(6, 22)
+  c.bezierCurveTo(-3, 22, -3, 10, 7, 10); c.bezierCurveTo(8, 0, 24, -2, 27, 8); c.bezierCurveTo(33, 3, 44, 6, 43, 14); c.bezierCurveTo(52, 14, 52, 22, 45, 22); c.closePath()
+  c.strokeStyle = 'rgba(93,80,60,.3)'; c.lineWidth = 1.3 / k; c.stroke(); c.restore()
 }
 
-function ground(c: C, left: number, right: number) {
-  c.fillStyle = '#98a06a'; c.fillRect(left, G, right - left, 14)
-  c.fillStyle = '#b99f74'; c.fillRect(left, G + 14, right - left, H - G - 14)
-  line(c, [left, G, right, G], INK, 2)
-  for (let i = Math.floor(left / 38); i <= right / 38; i++) {
-    const x = i * 38 + noise(i) * 26
-    dot(c, x, G + 30 + noise(i + 9) * 46, 1.5 + noise(i + 5) * 2, 'rgba(28,26,23,.22)')
-    const house = x > 990 && x < 1910, court = x > 230 && x < 640
-    if (!house && !court) line(c, [x - 4, G - 6, x, G, x + 3, G - 8], GREEN_D, 1.6)
-  }
+function tree(c: C, x: number, h: number) {
+  c.fillStyle = PROP; c.fillRect(x - 2.5, G - h * 0.5, 5, h * 0.5)
+  c.save(); c.translate(x, G - h * 0.68); c.scale(h / 76, h / 76); c.beginPath(); c.moveTo(-16, 20)
+  c.bezierCurveTo(-28, 14, -29, -2, -19, -8); c.bezierCurveTo(-16, -22, -2, -25, 3, -19); c.bezierCurveTo(14, -25, 24, -14, 21, -6); c.bezierCurveTo(30, 0, 27, 16, 15, 20); c.closePath()
+  c.fillStyle = LEAF; c.fill(); c.restore()
 }
 
-function court(c: C, s: Scene) {
-  c.fillStyle = '#b86f4c'; c.fillRect(236, G, 400, 9)
-  line(c, [540, G + 1, 540, G + 9], PAPER, 3)
-  // pole, board, rim
-  line(c, [262, G, 262, 176, 292, 176], INK, 6)
-  box(c, 290, 138, 8, 66, PAPER, 1)
-  line(c, [298, 192, 336, 192], RED, 4)
-  for (let i = 0; i < 4; i++) line(c, [302 + i * 11, 193, 307 + i * 7.5, 217], 'rgba(28,26,23,.6)', 1.3)
-  // score
-  box(c, 226, 224, 58, 34, INK, 4, 0)
-  c.fillStyle = '#e7b04f'; c.font = `700 20px 'JetBrains Mono', monospace`; c.textAlign = 'center'
-  c.fillText(String(s.hoops).padStart(2, '0'), 255, 248)
+function hoop(c: C, s: Scene) {
+  const { board, rim, tip, y } = HOOP
+  line(c, [100, 0, 100, 112, board, 112], PROP, 2)
+  line(c, [board, y - 6, board, y + 34], PROP, 2.6)
+  line(c, [board, y, tip, y], RED, 2)
+  const e = s.t - s.swishAt, k = e < 0.6 ? Math.sin(e * 22) * 4 * (1 - e / 0.6) : 0
+  for (let i = 0; i < 4; i++) line(c, [rim + i * 8, y, rim + 4 + i * 5.3 + k, y - 18], PROP, 1)
+  line(c, [rim + 2, y - 7, tip - 2 + k * 0.4, y - 7], PROP, 0.8); line(c, [rim + 3 + k, y - 13, tip - 4 + k, y - 13], PROP, 0.8)
 }
 
-function ball(c: C, x: number, y: number, r: number) {
-  c.save(); c.translate(x, y); c.rotate(r)
-  dot(c, 0, 0, 9, '#cf7638', 1.8)
-  line(c, [-9, 0, 9, 0], INK, 1.2); line(c, [0, -9, 0, 9], INK, 1.2)
+function ballAt(c: C, x: number, y: number) {
+  c.save(); c.translate(x, G - y); c.rotate(x / BALL_R)
+  c.beginPath(); c.arc(0, 0, BALL_R, 0, 7); c.fillStyle = PAPER; c.fill(); c.strokeStyle = INK; c.lineWidth = 1.5; c.stroke()
+  c.lineWidth = 1; c.beginPath(); c.moveTo(-BALL_R, 0); c.lineTo(BALL_R, 0); c.moveTo(0, -BALL_R); c.lineTo(0, BALL_R); c.stroke()
   c.restore()
 }
-function balls(c: C, s: Scene) {
-  const shots = s.actors.filter((a) => a.act === 'ball')
-  if (!shots.length) return ball(c, 500, G - 9, 0.4)
-  for (const a of shots) {
-    const e = s.t - a.at, hx = a.x - 15, hy = G - 88
-    const tx = a.ok ? 319 : 338, ty = 188
-    if (e < 0.45) ball(c, hx, G - 50 - 38 * ease(e / 0.45), 0)
-    else if (e < 1.35) { const p = (e - 0.45) / 0.9; ball(c, mix(hx, tx, p), mix(hy, ty, p) - Math.sin(p * Math.PI) * 92, -p * 9) }
-    else {
-      const p = e - 1.35, fall = ty + 420 * p * p, floor = G - 9
-      const tFall = Math.sqrt((floor - ty) / 420), after = p - tFall
-      const y = after < 0 ? fall : floor - Math.abs(Math.sin(after * 8)) * 26 * Math.max(0, 1 - after * 2.4)
-      ball(c, a.ok ? mix(tx, 350, after) : tx + p * 150, y, p * 6)
-    }
-  }
-}
 
+function bird(c: C, x: number, y: number, d: number, t: number, flying: boolean, peck: number) {
+  c.save(); c.translate(x, G - y); c.scale(d, 1); c.strokeStyle = INK; c.lineWidth = 1.2; c.fillStyle = PAPER
+  if (!flying) { c.beginPath(); c.moveTo(-1, 0); c.lineTo(-1, -3); c.moveTo(2, 0); c.lineTo(2, -3); c.stroke() }
+  c.beginPath(); c.moveTo(-9, -7); c.quadraticCurveTo(-3, -11, 3, -8); c.quadraticCurveTo(5, -3, -1, -2.6); c.quadraticCurveTo(-6, -3, -9, -7); c.fill(); c.stroke()
+  c.beginPath(); c.arc(4.5, -9 + peck, 2.3, 0, 7); c.fill(); c.moveTo(6.8, -9 + peck); c.lineTo(9.4, -8.2 + peck); c.stroke()
+  if (flying) { c.beginPath(); c.moveTo(-3, -8); c.lineTo(-5, -8 + Math.sin(t * 36 + x) * 8); c.lineTo(1, -8); c.stroke() }
+  c.restore()
+}
 function birds(c: C, s: Scene) {
-  // the tree they live in
-  tree(c, 865, 190, 1)
-  line(c, [865, 222, 806, 210], WOOD_D, 4)
-  const e = since(s, 'birds')
-  const feeder = s.actors.find((a) => a.act === 'birds')
-  if (e > 0.5 && e < 5) for (let i = 0; i < 9; i++) {
-    const p = Math.min(1, (e - 0.5) * 2 - i * 0.05)
-    if (p > 0 && e < 2.6 + i * 0.25) dot(c, mix((feeder?.x ?? 745) + 18, 772 + i * 8, p), mix(G - 46, G - 2, p) - Math.sin(p * Math.PI) * 18, 1.7, '#e7b04f', 0.7)
+  tree(c, 590, 104); line(c, [590, 58, 556, 66], PROP, 2)
+  const e = since(s, 'birds'), from = s.actors.find((a) => a.act === 'birds')?.x ?? 530
+  if (e > 0.4 && e < 4.6) for (let i = 0; i < 8; i++) {
+    const p = Math.min(1, (e - 0.4) * 2 - i * 0.05)
+    if (p > 0 && e < 2.4 + i * 0.25) ring(c, mix(from + 10, 548 + i * 5, p), mix(26, 1, p) + Math.sin(p * Math.PI) * 9, 0.7, INK)
   }
-  const cols = [RED, BLUE, '#d29a3c']
   for (let i = 0; i < 3; i++) {
-    const px = 812 + i * 17, py = 204 + i * 3, gx = 782 + i * 24, gy = G - 6
-    const down = e < 0 ? 0 : ease((e - 0.8 - i * 0.15) / 0.8) * (1 - ease((e - 4.5) / 0.8))
+    const down = e < 0 ? 0 : ease((e - 0.7 - i * 0.15) / 0.8) * (1 - ease((e - 4.4) / 0.8))
     const flying = down > 0.01 && down < 0.99
-    const x = mix(px, gx, down), y = mix(py, gy, down) - Math.sin(down * Math.PI) * 14
-    const peck = down >= 0.99 ? Math.max(0, Math.sin(s.t * 9 + i * 2)) * 4 : 0
-    c.save(); c.translate(x, y); c.scale(i % 2 ? 1 : -1, 1)
-    if (!flying) line(c, [0, 0, 0, 5], INK, 1.3)
-    c.beginPath(); c.ellipse(0, -4, 8, 5.5, -0.2, 0, 7); c.fillStyle = cols[i]; c.fill(); c.strokeStyle = INK; c.lineWidth = 1.5; c.stroke()
-    dot(c, 7, -9 + peck, 4, cols[i], 1.5); poly(c, [10, -10 + peck, 15, -8 + peck, 10, -7 + peck], '#e7b04f', 1)
-    dot(c, 8, -10 + peck, 0.9, INK)
-    if (flying) poly(c, [-3, -6, 3, -6, -4, -6 + Math.sin(s.t * 38 + i) * 13], cols[i], 1.4)
-    else line(c, [-7, -4, -13, -6], INK, 2)
-    c.restore()
+    bird(c, mix(560 + i * 11, 551 + i * 16, down), mix(65 - i * 2.6, 0, down) + Math.sin(down * Math.PI) * 10, i % 2 ? 1 : -1, s.t, flying, down >= 0.99 ? Math.max(0, Math.sin(s.t * 9 + i * 2)) * 5 : 0)
   }
-}
-
-function slipBox(c: C, s: Scene) {
-  line(c, [955, G, 955, G - 44], WOOD_D, 7)
-  box(c, 934, G - 78, 42, 36, RED, 5)
-  line(c, [942, G - 66, 968, G - 66], INK, 4)
-  c.fillStyle = PAPER; c.font = `700 9px ${FONT}`; c.textAlign = 'center'; c.fillText('SLIPS', 955, G - 50)
-  const y = Math.sin(s.ambient * 2) * 1.5
-  c.save(); c.translate(955, G - 76 + y); c.rotate(-0.08); box(c, -8, -10, 16, 13, PAPER, 1, 1.4); line(c, [-4, -6, 4, -6], INK, 1); c.restore()
 }
 
 function house(c: C, s: Scene) {
-  const L = 1010, R = 1890, T = 158
-  puffs(c, 1238, 38, s.ambient, 5, 46, 8, '120,108,90')
-  box(c, 1222, 44, 32, 62, '#a65846', 1); box(c, 1217, 40, 42, 9, '#8c4638', 1)
-  // rooms: kitchen, study, bathroom
-  c.fillStyle = '#ead9b4'; c.fillRect(L, T, 300, G - T)
-  c.fillStyle = '#bccab4'; c.fillRect(1310, T, 290, G - T)
-  c.fillStyle = TILE; c.fillRect(1600, T, R - 1600, G - T)
-  for (let x = 1600; x < R; x += 28) line(c, [x, T, x, G], 'rgba(28,26,23,.1)', 1)
-  for (let y = T; y < G; y += 26) line(c, [1600, y, R, y], 'rgba(28,26,23,.1)', 1)
-  c.fillStyle = WOOD; c.fillRect(L, G, R - L, 11); line(c, [L, G, R, G]); line(c, [L, G + 11, R, G + 11])
-  // room dividers stop above head height so people walk through
-  for (const x of [1310, 1600]) box(c, x - 5, T, 10, 66, PAPER)
-  poly(c, [L - 44, T + 4, 1106, 70, 1794, 70, R + 44, T + 4], '#a65846')
-  for (let i = 1; i < 4; i++) line(c, [1106 - i * 34, 70 + i * 21.5, 1794 + i * 34, 70 + i * 21.5], 'rgba(28,26,23,.28)', 1.5)
-  box(c, L - 6, T, 12, 66, WOOD); box(c, R - 6, T, 12, 66, WOOD)
-
+  const L = 770, R = 1240, T = 92
+  // roof, chimney, outer walls with open doorways
+  line(c, [L - 16, T - 5, 1005, 164, R + 16, T - 5], PROP, 2); line(c, [L, T, R, T])
+  ring(c, 1005, 124, 9); line(c, [996, 124, 1014, 124], PROP, 1); line(c, [1005, 115, 1005, 133], PROP, 1)
+  line(c, [862, 123, 862, 148, 878, 148, 878, 128]); wisp(c, 870, 151, s.ambient, 30)
+  for (const x of [L, R]) line(c, [x, T, x, 56], PROP, 2)
+  for (const x of [932, 1092]) line(c, [x, T, x, 56])
   // kitchen
-  box(c, 1050, 196, 46, 44, '#bcd0cf'); line(c, [1073, 196, 1073, 240]); line(c, [1050, 218, 1096, 218])
-  box(c, 1118, 188, 116, 7, WOOD); [0, 1, 2, 3].forEach((i) => box(c, 1126 + i * 26, 172, 14, 16, [RED, PAPER, GREEN, '#d29a3c'][i], 2))
-  box(c, 1046, G - 48, 204, 48, '#d8c096'); box(c, 1040, G - 54, 216, 8, WOOD_D)
-  for (let i = 0; i < 4; i++) { box(c, 1052 + i * 50, G - 40, 42, 34, '#e4d0a6', 2, 1.5); dot(c, 1088 + i * 50, G - 24, 2, INK) }
+  rect(c, 846, 0, 62, 26, PAPER); line(c, [842, 26, 912, 26], PROP, 2); line(c, [877, 0, 877, 26], PROP, 1); ring(c, 872, 14, 0.8); ring(c, 882, 14, 0.8)
+  line(c, [808, T, 808, 80], PROP, 1); line(c, [800, 72, 804, 80, 812, 80, 816, 72, 800, 72])
+  line(c, [850, 62, 902, 62]); for (let i = 0; i < 3; i++) { rect(c, 856 + i * 15, 62, 7, 7); line(c, [863 + i * 15, 68, 866 + i * 15, 67, 863 + i * 15, 64], PROP, 1) }
   const brew = since(s, 'coffee')
-  box(c, 1158, G - 98, 36, 44, '#3b3832', 4); box(c, 1164, G - 76, 24, 20, '#191714', 1, 0)
-  dot(c, 1187, G - 89, 2.6, brew >= 0 ? '#7fd06b' : RED)
-  if (brew < 3.4) box(c, 1170, G - 65, 12, 10, PAPER, 2, 1.5)
-  if (brew > 0.7 && brew < 3) line(c, [1176, G - 76, 1176, G - 63], '#7a4a26', 2.5)
-  if (brew > 1) puffs(c, 1176, G - 98, s.t, 5, 34, 5)
+  line(c, [870, 27, 870, 50, 888, 50, 888, 27]); line(c, [870, 43, 888, 43], PROP, 1); ring(c, 884, 46.5, 1, brew >= 0 ? RED : PROP)
+  if (brew < 3.3) rect(c, 875, 27, 6, 5, PAPER)
+  if (brew > 0.6 && brew < 3) line(c, [878, 43, 878, 32], INK, 1.2)
+  if (brew > 1) { wisp(c, 876, 52, s.t, 16); wisp(c, 882, 52, s.t + 1, 12) }
   // study
-  box(c, 1338, 186, 54, 40, PAPER); poly(c, [1342, 222, 1358, 202, 1368, 212, 1376, 204, 1388, 222], GREEN, 0)
-  box(c, 1508, 176, 72, G - 176, WOOD_D)
-  for (let r = 0; r < 4; r++) {
-    box(c, 1513, 182 + r * 39, 62, 33, '#5b4129', 0, 1)
-    for (let i = 0; i < 7; i++) { const h = 20 + noise(r * 9 + i) * 10; c.fillStyle = [RED, BLUE, PAPER, GREEN, '#d29a3c'][Math.floor(noise(r * 7 + i * 3) * 5)]; c.fillRect(1516 + i * 8, 215 + r * 39 - h, 6.5, h) }
-  }
-  c.fillStyle = '#a65846'; c.beginPath(); c.ellipse(1420, G + 2, 78, 4, 0, 0, 7); c.fill()
-  line(c, [1397, G - 66, 1400, G - 30, 1424, G - 30], WOOD_D, 5); line(c, [1402, G - 30, 1400, G], WOOD_D, 4); line(c, [1422, G - 30, 1424, G], WOOD_D, 4)
-  box(c, 1432, G - 48, 74, 6, WOOD); line(c, [1438, G - 42, 1438, G], INK, 3); line(c, [1500, G - 42, 1500, G], INK, 3)
+  rect(c, 950, 62, 24, 17); line(c, [953, 65, 960, 73, 964, 68, 967, 71, 971, 65], PROP, 1)
+  line(c, [1040, 60, 1080, 60]); [9, 11, 8, 10, 9, 11].forEach((h, i) => rect(c, 1044 + i * 5, 60, 4, h))
+  line(c, [991, 30, 993, 14, 1006, 14]); line(c, [993, 14, 992, 0]); line(c, [1005, 14, 1006, 0])
+  line(c, [1012, 23, 1056, 23], PROP, 2); line(c, [1016, 23, 1015, 0]); line(c, [1052, 23, 1053, 0])
   const on = since(s, 'laptop')
-  line(c, [1446, G - 50, 1470, G - 50], INK, 3.5)
-  poly(c, [1470, G - 51, 1480, G - 77, 1484, G - 77, 1474, G - 51], on >= 0 ? '#dff0c4' : '#3b3832', 1.8)
-  if (on >= 0) {
-    c.fillStyle = 'rgba(223,240,196,.28)'; c.beginPath(); c.moveTo(1475, G - 76); c.lineTo(1424, G - 82); c.lineTo(1436, G - 50); c.lineTo(1469, G - 52); c.fill()
-    // what's on the screen, floating above it
-    box(c, 1424, 238, 74, 42, '#171512', 4)
-    for (let i = 0; i < 4; i++) { const w = 14 + noise(i + Math.floor(on * 1.6)) * 40; c.fillStyle = ['#9fcf88', '#ec9f5b', '#b9ad95', '#8fb3d9'][i]; c.fillRect(1430 + (i % 2) * 6, 245 + i * 8, Math.min(w, 58), 3) }
-  }
+  line(c, [1020, 24.5, 1033, 24.5, 1038, 37], INK, 1.8)
+  if (on >= 0) for (let i = 0; i < 3; i++) { const p = (s.t * 0.5 + i / 3) % 1; c.globalAlpha = 1 - p; c.fillStyle = INK; c.font = `10px 'JetBrains Mono', monospace`; c.textAlign = 'center'; c.fillText(['{ }', '</>', ';'][i], 1030 + Math.sin(i * 3 + p * 3) * 7, G - 42 - p * 24); c.globalAlpha = 1 }
   // bathroom
-  box(c, 1628, 190, 44, 54, '#dbe8ea', 20); line(c, [1638, 226, 1656, 202], 'rgba(255,255,255,.9)', 3)
-  box(c, 1624, G - 54, 52, 12, PAPER, 5); box(c, 1644, G - 42, 12, 42, PAPER); line(c, [1650, G - 54, 1650, G - 66, 1660, G - 66], INK, 3)
-  box(c, 1710, 184, 106, G - 184, '#a9bfc0'); box(c, 1706, G - 9, 114, 9, PAPER, 2)
-  line(c, [1806, G - 30, 1806, 204, 1768, 204], INK, 3); poly(c, [1758, 212, 1778, 212, 1773, 203, 1763, 203], '#3b3832', 1.5)
-  line(c, [1846, 236, 1880, 236], INK, 3); box(c, 1851, 236, 24, 42, RED, 2)
+  line(c, [1110, 28, 1112, 21, 1124, 21, 1126, 28, 1110, 28]); line(c, [1118, 21, 1118, 0]); line(c, [1118, 28, 1118, 33, 1122, 33], PROP, 1); ring(c, 1118, 54, 8)
+  line(c, [1188, 6, 1188, 74, 1164, 74, 1164, 70], PROP, 1.6); line(c, [1159, 67, 1169, 67, 1166, 70, 1162, 70, 1159, 67])
+  line(c, [1206, 52, 1226, 52]); line(c, [1210, 52, 1210, 34, 1222, 34, 1222, 52])
 }
-
-/** Drawn over the person: water, steam and the half-height curtain. */
+/** Drawn over the person: water and the shoulder-high curtain. */
 function showerFront(c: C, s: Scene) {
   const on = since(s, 'shower')
   if (on >= 0) {
-    for (let i = 0; i < 16; i++) {
-      const p = (s.t * 1.7 + noise(i)) % 1, x = 1754 + noise(i + 40) * 28
-      line(c, [x, 214 + p * 66, x, 222 + p * 66], 'rgba(238,250,255,.9)', 1.8)
-    }
-    puffs(c, 1762, 260, s.t, 8, 74, 12)
+    for (let i = 0; i < 9; i++) { const p = (s.t * 1.8 + noise(i)) % 1, x = 1158 + noise(i + 40) * 12; line(c, [x, 66 - p * 32, x, 62 - p * 32], INK, 1) }
+    wisp(c, 1148, 44, s.t, 30); wisp(c, 1176, 40, s.t + 2, 34)
   }
-  const w = on < 0 ? 20 : mix(20, 108, ease(on * 2.2))
-  line(c, [1704, G - 61, 1822, G - 61], INK, 3)
-  box(c, 1709, G - 60, w, 54, '#e7d3a6', 2)
-  for (let x = 1709 + w / 7; x < 1708 + w; x += w / 7) line(c, [x, G - 58, x, G - 8], 'rgba(28,26,23,.22)', 1.5)
+  const w = on < 0 ? 10 : mix(10, 50, ease(on * 2.2))
+  line(c, [1134, 31, 1188, 31], PROP, 1.6)
+  c.fillStyle = PAPER; c.fillRect(1136, G - 31, w, 26)
+  for (let i = 0; i <= 6; i++) { const x = 1136 + (w * i) / 6; c.beginPath(); c.moveTo(x, G - 31); c.quadraticCurveTo(x + (i % 2 ? 1.5 : -1.5), G - 18, x, G - 5); c.strokeStyle = PROP; c.lineWidth = 1; c.stroke() }
+  line(c, [1132, 8, 1134, 0, 1190, 0, 1192, 8], PROP, 1.6)
 }
 
 function garden(c: C, s: Scene) {
-  box(c, 2018, G - 9, 220, 13, '#6d4c30', 3)
-  for (let i = 0; i < 6; i++) {
-    const x = 2038 + i * 36, h = 16 + s.growth * (26 + noise(i) * 26), sway = Math.sin(s.ambient * 1.6 + i) * 2
-    line(c, [x, G - 8, x + sway, G - 8 - h], GREEN_D, 3)
-    for (const [p, dir] of [[0.4, 1], [0.65, -1]]) {
-      c.beginPath(); c.ellipse(x + dir * 7, G - 8 - h * p, 7, 3.6, -dir * 0.5, 0, 7); c.fillStyle = GREEN; c.fill()
-    }
-    if (s.growth > 0.4) {
-      const r = 4 + s.growth * 4, col = [RED, '#e0a63d', PAPER][i % 3]
-      for (let k = 0; k < 5; k++) dot(c, x + sway + Math.cos(k * 1.257) * r, G - 8 - h + Math.sin(k * 1.257) * r, r * 0.62, col, 1)
-      dot(c, x + sway, G - 8 - h, r * 0.55, '#7a4a26')
+  line(c, [1328, 0, 1328, 7, 1456, 7, 1456, 0], PROP, 1.6)
+  for (let i = 0; i < FLOWERS_MAX; i++) {
+    const x = 1335 + i * 10.4, open = i < s.flowers
+    const p = open ? (i >= s.flowers - 3 ? ease((s.t - s.bloomAt) * 1.2 - (i % 3) * 0.25) : 1) : 0
+    const h = 5 + p * (12 + noise(i) * 13), sway = Math.sin(s.ambient * 1.5 + i) * p * 1.4
+    line(c, [x, 7, x + sway, 7 + h], PROP, 1.2); line(c, [x - 3, 12, x, 9, x + 3, 12], PROP, 1.1)
+    if (p > 0.2) {
+      for (let k = 0; k < 5; k++) ring(c, x + sway + Math.cos(k * 1.257 + 0.3) * 3 * p, 7 + h + Math.sin(k * 1.257 + 0.3) * 3 * p, 1.9 * p, i % 2 ? RED : PROP, PAPER, 1)
+      ring(c, x + sway, 7 + h, 0.9, INK, INK, 0.5)
     }
   }
 }
 
-function cat(c: C, s: Scene) {
-  const e = since(s, 'cat'), happy = e >= 0.4, x = 2400
-  const tail = Math.sin(s.ambient * (happy ? 5 : 1.6)) * 7
-  c.beginPath(); c.moveTo(x + 17, G - 6); c.quadraticCurveTo(x + 38, G - 8, x + 33 + tail, G - 34); c.strokeStyle = INK; c.lineWidth = 8; c.stroke(); c.strokeStyle = '#d08a45'; c.lineWidth = 4.5; c.stroke()
-  c.beginPath(); c.ellipse(x + 5, G - 14, 19, 14, 0, 0, 7); c.fillStyle = '#d08a45'; c.fill(); c.strokeStyle = INK; c.lineWidth = 2; c.stroke()
-  const hy = G - 31 + (happy ? Math.sin(s.t * 5) * 1.5 : 0)
-  poly(c, [x - 19, hy - 5, x - 17, hy - 18, x - 7, hy - 10], '#d08a45'); poly(c, [x + 5, hy - 5, x + 3, hy - 18, x - 7, hy - 10], '#d08a45')
-  dot(c, x - 7, hy, 12, '#d08a45', 2)
-  if (happy) { for (const ex of [-12, -3]) { c.beginPath(); c.arc(x + ex, hy, 2.6, Math.PI, 0); c.strokeStyle = INK; c.lineWidth = 1.6; c.stroke() } }
-  else { dot(c, x - 12, hy - 1, 1.6, INK); dot(c, x - 3, hy - 1, 1.6, INK) }
-  poly(c, [x - 9, hy + 3, x - 5, hy + 3, x - 7, hy + 5], RED, 0)
-  line(c, [x - 13, G - 1, x - 3, G - 1], INK, 3)
-  if (happy) for (let i = 0; i < 3; i++) {
-    const p = (s.t * 0.7 + i / 3) % 1, hx = x - 8 + Math.sin(p * 5 + i) * 10, y = hy - 20 - p * 40
-    c.globalAlpha = 1 - p; c.fillStyle = RED; c.beginPath(); c.moveTo(hx, y + 5); c.bezierCurveTo(hx - 10, y - 3, hx - 4, y - 9, hx, y - 3); c.bezierCurveTo(hx + 4, y - 9, hx + 10, y - 3, hx, y + 5); c.fill(); c.globalAlpha = 1
+/** Bottom of the cat at (x, y). */
+function catAt(c: C, x: number, y: number, d: number, s: Scene) {
+  const run = s.cat.running, happy = s.t - s.cat.purr < 2.5, wag = Math.sin(s.ambient * (happy ? 7 : 2)) * 4
+  c.save(); c.translate(x, G - y); c.scale(d, 1); c.strokeStyle = INK; c.lineWidth = 1.5; c.fillStyle = PAPER
+  const path = (f: () => void, fill = false) => { c.beginPath(); f(); if (fill) c.fill(); c.stroke() }
+  if (run) {
+    const k = Math.sin(s.t * 22) * 5
+    path(() => { c.moveTo(-8, -6); c.lineTo(-9 - k, 0); c.moveTo(-6, -6); c.lineTo(-6 + k, 0); c.moveTo(6, -6); c.lineTo(7 + k, 0); c.moveTo(8, -6); c.lineTo(9 - k, 0) })
+    path(() => { c.moveTo(-9, -9); c.quadraticCurveTo(-16, -12, -19, -17 + wag) })
+    path(() => c.ellipse(0, -8, 10, 4.2, 0, 0, 7), true)
+  } else {
+    path(() => { c.moveTo(-7, -2); c.quadraticCurveTo(-16, -1, -14 + wag * 0.4, -10 - wag * 0.5) })
+    path(() => { c.moveTo(-8, 0); c.quadraticCurveTo(-9, -10, 1, -13); c.lineTo(6, -11); c.quadraticCurveTo(6, -4, 7, 0); c.closePath() }, true)
+  }
+  const hx = run ? 11 : 5, hy = run ? -12 : -15
+  path(() => { c.moveTo(hx - 5, hy - 1); c.lineTo(hx - 4.5, hy - 7.5); c.lineTo(hx - 1, hy - 4.6); c.lineTo(hx + 1.5, hy - 4.6); c.lineTo(hx + 4.6, hy - 7.5); c.lineTo(hx + 5, hy - 1); c.quadraticCurveTo(hx + 4, hy + 4, hx, hy + 4); c.quadraticCurveTo(hx - 4, hy + 4, hx - 5, hy - 1) }, true)
+  c.lineWidth = 1.1
+  if (happy) path(() => { c.moveTo(hx - 2.6, hy - 0.4); c.quadraticCurveTo(hx - 1.4, hy - 2, hx - 0.4, hy - 0.4); c.moveTo(hx + 1.2, hy - 0.4); c.quadraticCurveTo(hx + 2.4, hy - 2, hx + 3.4, hy - 0.4) })
+  else { c.fillStyle = INK; c.fillRect(hx - 2.2, hy - 1.4, 1.3, 1.8); c.fillRect(hx + 1.7, hy - 1.4, 1.3, 1.8) }
+  c.restore()
+  if (happy) for (let i = 0; i < 2; i++) {
+    const p = (s.t * 0.8 + i / 2) % 1, px = x + Math.sin(p * 5 + i * 2) * 6, py = G - y - 24 - p * 18
+    c.globalAlpha = 1 - p; c.fillStyle = RED; c.beginPath(); c.moveTo(px, py + 3); c.bezierCurveTo(px - 6, py - 2, px - 2.4, py - 5, px, py - 2); c.bezierCurveTo(px + 2.4, py - 5, px + 6, py - 2, px, py + 3); c.fill(); c.globalAlpha = 1
   }
 }
 
-function bench(c: C) {
-  for (const x of [2532, 2588]) line(c, [x, G, x, G - 58], INK, 4)
-  for (const y of [G - 58, G - 46]) box(c, 2524, y, 72, 7, WOOD, 2, 1.6)
-  box(c, 2520, G - 32, 80, 7, WOOD, 2, 1.6)
-}
+/** Where a held ball or cat sits. */
+export const handOf = (a: Actor) => ({ x: a.x + a.d * 10, y: a.y + 25 })
 
 function person(c: C, a: Actor, s: Scene) {
-  const e = s.t - a.at
-  const act = a.act
+  const col = a.me ? RED : INK, e = s.t - a.at, act = a.act
+  const ball = s.ball.by === a.id, cat = s.cat.by === a.id
   const seated = act === 'laptop' || act === 'bench'
-  const low = act === 'cat' ? 12 * ease(e * 3) : 0
-  const step = a.v && !a.y ? Math.sin(s.t * 13) : 0
-  const bob = a.v && !a.y ? Math.abs(Math.cos(s.t * 13)) * 2 : 0
-  if (!act) { c.fillStyle = 'rgba(28,26,23,.18)'; c.beginPath(); c.ellipse(a.x, G + 3, 13, 3, 0, 0, 7); c.fill() }
-  c.save()
-  c.translate(a.x, G - a.y); c.scale(a.d, 1)
-  c.lineCap = 'round'; c.lineJoin = 'round'
-  const lift = (seated ? -4 : low) - bob
-  const limb = (pts: number[], col: string, w: number) => { line(c, pts, INK, w + 3); line(c, pts, col, w) }
-  // legs
-  if (seated) limb([0, -31, 15, -30, 16, -3], '#3f4a5c', 6)
-  else if (low) { limb([-2, -26 + low, -9, -8, -5, -2], '#3f4a5c', 6); limb([2, -26 + low, 11, -11, 6, -2], '#3f4a5c', 6) }
-  else if (a.y) { limb([-2, -28, -8, -12, -13, -7], '#3f4a5c', 6); limb([2, -28, 8, -14, 6, -4], '#3f4a5c', 6) }
-  else { limb([-2, -28, -4 - step * 10, -2], '#3f4a5c', 6); limb([2, -28, 4 + step * 10, -2], '#3f4a5c', 6) }
-  c.translate(0, lift)
-  // arms: [elbow, hand] per activity
-  let front = [6 - step * 8, -36, 7 - step * 11, -27], back = [-6 + step * 8, -36, -7 + step * 11, -27]
-  const drinking = s.t < a.mug && !act
-  if (act === 'laptop') { const k = Math.sin(s.t * 22) * 1.5; front = [12, -38, 36, -46 + k]; back = [12, -38, 31, -46 - k] }
-  else if (act === 'ball') { const up = ease(e / 0.45); front = [9, mix(-40, -62, up), 14, mix(-42, -80, up)]; back = front }
-  else if (act === 'birds') { const p = Math.sin(Math.min(1, e / 0.7) * Math.PI); front = [12, -44 - p * 8, 22, -40 - p * 22] }
-  else if (act === 'coffee') front = [12, -44, e > 3.3 ? 24 : 32, e > 3.3 ? -46 : -54]
-  else if (act === 'garden') front = [12, -44, 23, -44]
-  else if (act === 'cat') front = [12, -38, 23 + Math.sin(s.t * 6) * 4, -37]
-  else if (act === 'slip') front = [12, -48, 24, -58]
-  else if (act === 'bench') front = [8, -38, 14, -32]
-  if (drinking) { const sip = a.v ? 0 : ease(Math.sin(s.t * 0.9) * 4 - 2.6); front = [12, -42, mix(16, 10, sip), mix(-42, -57, sip)] }
-  limb([-1, -49, ...back], a.shirt, 4.5)
-  box(c, -9.5, -55, 19, 30, a.shirt, 7)
-  // head
-  dot(c, 0, -66, 11.5, a.skin, 2)
-  c.beginPath(); c.arc(0, -67, 11.5, Math.PI * 0.93, Math.PI * 1.9); c.quadraticCurveTo(2, -69, -4, -70); c.closePath(); c.fillStyle = a.hair; c.fill(); c.lineWidth = 1.6; c.strokeStyle = INK; c.stroke()
-  if (act === 'shower') { for (let i = 0; i < 5; i++) dot(c, -8 + i * 4, -77 + Math.abs(i - 2) * 1.6, 4.4, '#fffdf6', 1); line(c, [2, -65, 5, -65], INK, 1.5); line(c, [7, -65, 9, -65], INK, 1.5) }
-  else if (Math.sin(s.ambient * 1.1 + a.x) > 0.985) line(c, [3, -66, 7, -66], INK, 1.5)
-  else { dot(c, 4, -66, 1.5, INK); dot(c, 9, -66, 1.3, INK) }
-  if (act !== 'shower') { limb([2, -49, front[0], front[1], front[2], front[3]], a.shirt, 4.5); dot(c, front[2], front[3], 3.4, a.skin, 1.4) }
-  if (drinking || (act === 'coffee' && e > 3.4)) {
-    box(c, front[2], front[3] - 7, 10, 10, PAPER, 2, 1.5); puffs(c, front[2] + 5, front[3] - 9, s.t, 3, 13, 2)
+  const walk = a.v && !a.y ? Math.sin(s.t * 14) : 0
+  const base = a.y + (seated ? -1 : 0) + Math.abs(walk) * 1.2
+  const L = (pts: number[], w = 2.3) => { const q = pts.map((v, i) => (i % 2 ? v + base : a.x + v * a.d)); line(c, q, col, w) }
+  if (seated) L([0, 15, 9, 15, 10, 1])
+  else if (a.y) { L([0, 15, -4, 9, -7, 4]); L([0, 15, 5, 9, 3, 3]) }
+  else { L([0, 15, -2.5 - walk * 4, 7.5, -3 - walk * 7, 0]); L([0, 15, 2.5 + walk * 4, 7.5, 3 + walk * 7, 0]) }
+  L([0, 15, 0, 29])
+  c.beginPath(); c.arc(a.x + a.d * 0.6, G - base - 34.4, 5.4, 0, 7); c.fillStyle = col; c.fill()
+  let one = [4 - walk * 4, 21, 5 - walk * 6, 15], two = [-4 + walk * 4, 21, -5 + walk * 6, 15]
+  const drinking = s.t < a.mug && !act && !ball && !cat
+  if (act === 'laptop') { const k = Math.sin(s.t * 22); one = [6, 21, 19, 26 + k]; two = [6, 20, 17, 26 - k] }
+  else if (act === 'bench') one = [4, 21, 8, 17]
+  else if (act === 'birds') { const p = Math.sin(Math.min(1, e / 0.7) * Math.PI); one = [6, 24 + p * 4, 12, 23 + p * 12] }
+  else if (act === 'coffee') one = [6, 25, e > 3.3 ? 11 : 26, e > 3.3 ? 26 : 30]
+  else if (act === 'garden') one = [6, 24, 12, 24]
+  else if (act === 'slip') one = [6, 27, 14, 31]
+  if (ball || cat) {
+    const up = ball && a.me && s.aim ? 10 : 0
+    one = [5, 22 + up * 0.5, 10, 23 + up]; two = [4, 20 + up * 0.5, 9, 20 + up]
   }
+  if (drinking) { const sip = a.v ? 0 : ease(Math.sin(s.t * 0.9) * 4 - 2.6); one = [6, 23, mix(9, 6, sip), mix(25, 31, sip)] }
+  if (act !== 'shower') { L([0, 27, ...two], 2); L([0, 27, ...one], 2) }
+  if (drinking || (act === 'coffee' && e > 3.4)) { const x = a.x + a.d * (one[2] + 2), y = one[3] + base; rect(c, x - 2.5, y - 1, 5, 5, PAPER, INK); wisp(c, x, y + 5, s.t, 8) }
   if (act === 'garden') {
-    const tilt = ease((e - 0.3) * 2) * (1 - ease((e - 3.9) * 2)) * 0.5
-    c.save(); c.translate(front[2], front[3]); c.rotate(tilt)
-    box(c, 2, -4, 20, 17, BLUE, 3); line(c, [22, 8, 36, -4], INK, 4.5); line(c, [22, 8, 36, -4], BLUE, 2); c.beginPath(); c.arc(8, -4, 7, Math.PI, 0); c.strokeStyle = INK; c.lineWidth = 2.5; c.stroke()
-    c.restore()
-    if (tilt > 0.3) for (let i = 0; i < 14; i++) { const p = (s.t * 1.8 + noise(i)) % 1; dot(c, front[2] + 38 + p * (18 + noise(i + 7) * 100), front[3] + 14 + p * p * 28 - Math.sin(p * 3) * 12, 1.9, '#6f9cc4') }
+    const tilt = ease((e - 0.1) * 4) * 0.45, X = a.x + a.d * 12, Y = G - base - 24
+    c.save(); c.translate(X, Y); c.scale(a.d, 1); c.rotate(tilt); c.strokeStyle = INK; c.fillStyle = PAPER; c.lineWidth = 1.4
+    c.beginPath(); c.rect(1, -1, 9, 8); c.fill(); c.stroke(); c.beginPath(); c.moveTo(10, 5); c.lineTo(18, -2); c.moveTo(16, -4); c.lineTo(20, 0); c.stroke(); c.beginPath(); c.arc(4, -1, 4, Math.PI, 0); c.stroke(); c.restore()
+    for (let i = 0; i < 12; i++) { const p = (s.t * 1.7 + noise(i)) % 1; line(c, [X + 18 + p * (10 + noise(i + 7) * 105), 24 + Math.sin(p * 3) * 6 - p * p * 18, X + 19 + p * (10 + noise(i + 7) * 105), 22 + Math.sin(p * 3) * 6 - p * p * 18], PROP, 1.1) }
+    // five-second bar
+    const w = 40, y = G - base - 54
+    c.fillStyle = PAPER; c.fillRect(a.x - w / 2, y, w, 6); c.fillStyle = col; c.fillRect(a.x - w / 2, y, w * Math.min(1, e / HOLD_SECS), 6); c.strokeStyle = INK; c.lineWidth = 1.3; c.strokeRect(a.x - w / 2, y, w, 6)
   }
-  c.restore()
-  if (a.me) { const y = G - a.y - 92 + lift + Math.sin(s.ambient * 3) * 1.5; if (!a.say) poly(c, [a.x - 5, y, a.x + 5, y, a.x, y + 6], RED, 1.5) }
+}
+
+function label(c: C, a: Actor) {
+  const text = a.name || (a.me ? 'you' : '')
+  if (!text) return
+  c.font = `600 12px ${FONT}`; c.textAlign = 'center'; c.fillStyle = a.me ? '#8f2927' : INK
+  c.fillText(text, a.x, G + 18)
 }
 
 /** Break text to fit, splitting words that are longer than a whole line. */
@@ -370,39 +272,55 @@ function wrap(c: C, text: string, max: number) {
   return out
 }
 function bubble(c: C, a: Actor, t: number) {
-  if (!a.say) return
   const e = t - a.sayAt
-  c.font = `500 14px ${FONT}`
-  const lines = wrap(c, a.say, 190)
-  const w = Math.max(...lines.map((l) => c.measureText(l).width)) + 22, h = lines.length * 18 + 13
-  const x = a.x - w / 2, y = Math.max(6, G - a.y - 94 - h)
-  c.save(); c.globalAlpha = Math.min(1, e * 8, (SAY_SECS - e) * 4)
-  box(c, x, y, w, h, PAPER, 9)
-  poly(c, [a.x - 6, y + h - 1, a.x + 6, y + h - 1, a.x, y + h + 8], PAPER, 0)
-  line(c, [a.x - 6, y + h, a.x, y + h + 8, a.x + 6, y + h], INK, 2)
-  c.fillStyle = INK; c.textAlign = 'center'
-  lines.forEach((l, i) => c.fillText(l, a.x, y + 20 + i * 18))
+  c.font = `500 13px ${FONT}`
+  const lines = wrap(c, a.say, 170), w = Math.max(...lines.map((l) => c.measureText(l).width)) + 18, h = lines.length * 16 + 10
+  const x = a.x - w / 2, y = Math.max(4, G - a.y - 50 - h)
+  c.save(); c.globalAlpha = Math.max(0, Math.min(1, e * 8, (SAY_SECS - e) * 4))
+  c.beginPath(); c.roundRect(x, y, w, h, 7); c.fillStyle = '#f3ecdc'; c.fill(); c.strokeStyle = INK; c.lineWidth = 1.3; c.stroke()
+  c.beginPath(); c.moveTo(a.x - 4, y + h - 0.8); c.lineTo(a.x, y + h + 5); c.lineTo(a.x + 4, y + h - 0.8); c.fill(); c.stroke()
+  c.fillStyle = INK; c.textAlign = 'center'; lines.forEach((l, i) => c.fillText(l, a.x, y + 17 + i * 16))
   c.restore()
 }
 
-/** w is the visible width in world units. The camera sits on `cam`, so that actor stays mid-screen. */
+/** w is the visible width in world units. The camera sits on `cam`, so that person stays mid-screen. */
 export function drawScene(c: C, s: Scene, cam: number, w: number) {
   const left = cam - w / 2, right = cam + w / 2
-  backdrop(c, left, w, s.ambient)
+  c.fillStyle = PAPER; c.fillRect(0, 0, w, H)
+  for (let i = 0; i < 5; i++) { const span = w + 260; cloud(c, ((((i * 310 + s.ambient * 4 - cam * 0.15) % span) + span) % span) - 130, 16 + noise(i + 3) * 40, 0.7 + noise(i) * 0.6) }
   c.save(); c.translate(-left, 0)
-  ground(c, left, right)
-  // woods carry on past both ends, so the camera can stay centred at the edges
-  for (let i = Math.floor(left / 120) - 1; i <= right / 120 + 1; i++) {
-    const x = i * 120 + noise(i + 60) * 60
-    if (x < 130 || x > 2690) tree(c, x, 150 + noise(i) * 60, i)
+  c.fillStyle = '#c4b392'; c.fillRect(left, G, right - left, H - G)
+  line(c, [left, 0, right, 0], INK, 1.3)
+  // grass, and a wood at each end so the view never runs out
+  for (let i = Math.floor(left / 47); i <= right / 47; i++) {
+    const x = i * 47 + noise(i) * 30
+    if (x < 760 || x > 1250) line(c, [x - 3, 5, x, 0, x + 2, 6], FAINT, 1.1)
   }
-  tree(c, 680, 150, 0); tree(c, 2300, 175, 1)
-  court(c, s); birds(c, s); slipBox(c, s); house(c, s); garden(c, s); bench(c); cat(c, s)
+  for (let i = Math.floor(left / 74) - 1; i <= right / 74 + 1; i++) { const x = i * 74 + noise(i + 60) * 34; if (x < 20 || x > 1720) tree(c, x, 74 + noise(i) * 44) }
+  tree(c, 322, 78); tree(c, 1580, 88)
+  hoop(c, s)
+  line(c, [396, 0, 398, 14]); line(c, [444, 0, 442, 14]); line(c, [392, 14, 448, 14], PROP, 2); line(c, [398, 14, 398, 29]); line(c, [442, 14, 442, 29]); line(c, [396, 22, 444, 22]); line(c, [396, 28, 444, 28])
+  birds(c, s)
+  line(c, [690, 0, 690, 27], PROP, 2); c.beginPath(); c.roundRect(680, G - 43, 22, 16, 3); c.fillStyle = PAPER; c.fill(); c.strokeStyle = PROP; c.lineWidth = 1.5; c.stroke(); line(c, [684, 38, 698, 38], INK, 2); line(c, [702, 32, 706, 32, 706, 42, 702, 42], RED, 1.4)
+  house(c, s); garden(c, s)
   const people = [...s.actors].sort((a, b) => Number(a.me) - Number(b.me))
   people.filter((a) => a.act === 'shower').forEach((a) => person(c, a, s))
   showerFront(c, s)
-  people.filter((a) => a.act !== 'shower').forEach((a) => person(c, a, s))
-  balls(c, s)
-  people.forEach((a) => bubble(c, a, s.t))
+  if (!s.cat.by) catAt(c, s.cat.x, 0, s.cat.d, s)
+  people.filter((a) => a.act !== 'shower').forEach((a) => {
+    person(c, a, s)
+    const h = handOf(a)
+    if (s.cat.by === a.id) catAt(c, h.x, h.y - 8, a.d, s)
+    if (s.ball.by === a.id) ballAt(c, h.x, h.y + (a.me && s.aim ? 10 : 0))
+  })
+  if (!s.ball.by) ballAt(c, s.ball.x, s.ball.y)
+  if (s.aim) s.aim.forEach(([x, y]) => { c.beginPath(); c.arc(x, G - y, 1.6, 0, 7); c.fillStyle = RED; c.fill() })
+  people.forEach((a) => { label(c, a); if (a.say) bubble(c, a, s.t) })
+  const me = people.find((a) => a.me)!
+  if (s.hint && !me.say) {
+    c.font = `500 12px ${FONT}`; c.textAlign = 'center'
+    const tw = c.measureText(s.hint).width, y = G - me.y - (me.act ? 84 : 58)
+    c.fillStyle = 'rgba(228,217,193,.88)'; c.fillRect(me.x - tw / 2 - 4, y - 11, tw + 8, 16); c.fillStyle = INK; c.fillText(s.hint, me.x, y + 1)
+  }
   c.restore()
 }

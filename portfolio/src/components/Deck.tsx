@@ -7,11 +7,11 @@ export function ProjectCard({ p, big, visual = big }: { p: Project; big?: boolea
   const Visual = visual ? visuals[p.id] : undefined
   return (
     <article id={`p-${p.id}`} className={`card project ${big ? 'big' : ''} ${p.status}`}>
-      <div className="mini-term mono" aria-hidden="true">
+      {p.image ? <img className="card-image" src={`${import.meta.env.BASE_URL}${p.image}`} alt={`${p.name} screenshot`} width={820} height={396} /> : <div className="mini-term mono" aria-hidden="true">
         <div className="mini-bar">{p.id}</div>
         {(Visual ? p.preview.slice(0, 3) : p.preview).map((l, i) => <div key={i} className="mini-ln">{l || '\u00a0'}</div>)}
         {Visual && <div className="visual"><Visual /></div>}
-      </div>
+      </div>}
       <div className="project-body">
         <div className="project-top">
           {p.status === 'ongoing'

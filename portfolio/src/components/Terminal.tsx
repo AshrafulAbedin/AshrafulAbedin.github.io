@@ -32,9 +32,9 @@ const HELP: [string, string][] = [
   ['skills', 'what I work with'],
   ['contact', 'ways to reach me'],
   ['blog', 'read my writing'],
-  ['house', 'walk around my house'],
+  ['chill', 'hang out at my place'],
   ['resume', 'open my resume'],
-  ['goto <section>', 'about, projects, house, code, stack, contact'],
+  ['goto <section>', 'about, projects, code, stack, contact, chill'],
   ['neofetch', 'system info'],
   ['clear', 'clear the screen'],
 ]
@@ -73,12 +73,12 @@ function run(raw: string): ReactNode | 'CLEAR' {
         </div>
       )
     case 'blog': window.location.hash = '#/blog'; return <span>opening blog …</span>
-    case 'house': scrollTo('house'); return <span>door's open.</span>
+    case 'chill': scrollTo('chill'); return <span>door's open.</span>
     case 'write': window.location.hash = '#/write'; return <span>opening editor …</span>
     case 'resume': case 'cv': open(profile.resume); return <span>opening resume …</span>
     case 'github': open(`https://github.com/${profile.githubUser}`); return <span>opening github …</span>
     case 'goto': {
-      const ok = ['about', 'projects', 'house', 'code', 'stack', 'contact']
+      const ok = ['about', 'projects', 'code', 'stack', 'contact', 'chill']
       if (!ok.includes(arg)) return <span className="red">goto: pick one of {ok.join(', ')}</span>
       scrollTo(arg); return <span>→ {arg}</span>
     }
@@ -93,7 +93,7 @@ function run(raw: string): ReactNode | 'CLEAR' {
   }
 }
 
-const COMPLETIONS = ['help', 'about', 'projects', 'open ', 'skills', 'contact', 'resume', 'blog', 'house', 'goto ', 'neofetch', 'clear', 'github', 'sudo hire-me']
+const COMPLETIONS = ['help', 'about', 'projects', 'open ', 'skills', 'contact', 'resume', 'blog', 'chill', 'goto ', 'neofetch', 'clear', 'github', 'sudo hire-me']
 
 export function Terminal() {
   const idRef = useRef(2)

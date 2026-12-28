@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useState } from 'react'
 import { Contact, Footer, Hero, Nav, Projects, Stack } from './components/Sections'
 import { Code } from './components/Code'
-import { House } from './components/House'
+import { Chill } from './components/Chill'
 
 // The blog (Markdown renderer + posts) loads only when someone opens it.
 const BlogIndex = lazy(() => import('./blog/Blog').then((m) => ({ default: m.BlogIndex })))
@@ -39,11 +39,11 @@ function Home({ hash }: { hash: string }) {
     <>
       <Hero />
       <Projects />
-      <House />
       <Code />
       <Suspense fallback={null}><Latest /></Suspense>
       <Stack />
       <Contact />
+      <Chill />
     </>
   )
 }

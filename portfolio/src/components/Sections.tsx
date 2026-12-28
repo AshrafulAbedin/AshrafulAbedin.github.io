@@ -27,11 +27,11 @@ export function Nav() {
       <a href="#top" className="logo">~/fardin</a>
       <nav>
         <a href="#projects">projects</a>
-        <a href="#house" className="nav-keep">house</a>
         <a href="#code">code</a>
         <a href="#stack">tools</a>
         <a href="#/blog" className="nav-keep">blog</a>
         <a href="#contact">contact</a>
+        <a href="#chill" className="nav-keep">chill</a>
         {canWrite && <a href="#/write" className="amber nav-keep">write</a>}
         <a className="btn btn-sm" href={profile.resume} target="_blank" rel="noreferrer"><Icon name="file" size={15} /> resume</a>
       </nav>
