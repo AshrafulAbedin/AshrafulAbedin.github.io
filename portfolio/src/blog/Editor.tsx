@@ -141,37 +141,42 @@ function Desk({ store, onSignOut }: { store: Store; onSignOut(): void }) {
   }
 
   // ── text helpers ──
+  /** Swap a stretch of the text the way typing does, so Ctrl+Z can bring it back. */
+  const edit = (from: number, to: number, text: string, [a, b] = [text.length, text.length]) => {
+    const el = ta.current
+    if (!el) return setBody(doc.body.slice(0, from) + text + doc.body.slice(to))
+    el.focus()
+    el.setSelectionRange(from, to)
+    // deprecated, but still the only way to change a textarea and keep the browser's undo history
+    if (!document.execCommand('insertText', false, text)) setBody(el.value.slice(0, from) + text + el.value.slice(to))
+    requestAnimationFrame(() => el.setSelectionRange(from + a, from + b))
+  }
+  const selection = () => {
+    const el = ta.current
+    return { s: el?.selectionStart ?? doc.body.length, e: el?.selectionEnd ?? doc.body.length, value: el?.value ?? doc.body }
+  }
   const replaceSel = (fn: (sel: string) => { text: string; select?: [number, number] }) => {
-    const el = ta.current!
-    const { selectionStart: s, selectionEnd: e, value } = el
+    const { s, e, value } = selection()
     const { text, select } = fn(value.slice(s, e))
-    const next = value.slice(0, s) + text + value.slice(e)
-    setBody(next)
-    requestAnimationFrame(() => {
-      el.focus()
-      const [a, b] = select ?? [text.length, text.length]
-      el.setSelectionRange(s + a, s + b)
-    })
+    edit(s, e, text, select)
   }
   const wrap = (before: string, after = before, placeholder = 'text') =>
     replaceSel((sel) => { const t = sel || placeholder; return { text: before + t + after, select: [before.length, before.length + t.length] } })
   const linePrefix = (prefix: string) => {
-    const el = ta.current!
-    const { selectionStart: s, selectionEnd: e, value } = el
+    const { s, e, value } = selection()
     const start = value.lastIndexOf('\n', s - 1) + 1
     const block = value.slice(start, e)
     const lines = block.split('\n')
     const on = lines.every((l) => l.startsWith(prefix))
     const out = lines.map((l, i) => (on ? l.slice(prefix.length) : prefix === '1. ' ? `${i + 1}. ${l}` : prefix + l)).join('\n')
-    setBody(value.slice(0, start) + out + value.slice(e))
-    requestAnimationFrame(() => { el.focus(); el.setSelectionRange(start, start + out.length) })
+    edit(start, e, out, [0, out.length])
   }
-  const insertBlock = (text: string) =>
-    replaceSel(() => {
-      const before = ta.current!.value.slice(0, ta.current!.selectionStart)
-      const lead = before === '' || before.endsWith('\n\n') ? '' : before.endsWith('\n') ? '\n' : '\n\n'
-      return { text: `${lead}${text}\n` }
-    })
+  /** Goes on its own lines after whatever is selected, and never replaces it. */
+  const insertBlock = (text: string) => {
+    const { e, value } = selection(), before = value.slice(0, e), after = value.slice(e)
+    const lead = before === '' || before.endsWith('\n\n') ? '' : before.endsWith('\n') ? '\n' : '\n\n'
+    edit(e, e, `${lead}${text}\n${after && !after.startsWith('\n') ? '\n' : ''}`)
+  }
 
   const upload = async (files: FileList | File[]) => {
     if (!slug) return flash('✗ give the post a title first, so files have a folder')
@@ -199,7 +204,7 @@ function Desk({ store, onSignOut }: { store: Store; onSignOut(): void }) {
     if (mod && e.key.toLowerCase() === 'b') { e.preventDefault(); wrap('**') }
     else if (mod && e.key.toLowerCase() === 'i') { e.preventDefault(); wrap('*') }
     else if (mod && e.key.toLowerCase() === 'k') { e.preventDefault(); link() }
-    else if (e.key === 'Tab') { e.preventDefault(); replaceSel(() => ({ text: '  ' })) }
+    else if (e.key === 'Tab') { e.preventDefault(); const { s, e: end } = selection(); if (s === end) edit(s, s, '  '); else linePrefix('  ') }
   }
   useEffect(() => {
     const onSave = (e: globalThis.KeyboardEvent) => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); save() } }
@@ -221,7 +226,7 @@ function Desk({ store, onSignOut }: { store: Store; onSignOut(): void }) {
     ['`', 'Inline code', () => wrap('`', '`', 'code')],
     ['{ }', 'Code block', () => replaceSel((sel) => ({ text: `\n\`\`\`python\n${sel || 'code'}\n\`\`\`\n`, select: [11, 11 + (sel || 'code').length] }))],
     ['link', 'Link (Ctrl+K)', link],
-    ['embed', 'Embed an image or YouTube video from a link', () => replaceSel(() => ({ text: '![caption](https://)', select: [11, 19] }))],
+    ['embed', 'Embed an image or YouTube video from a link', () => { const { e } = selection(); edit(e, e, '![caption](https://)', [11, 19]) }],
     ['❝', 'Quote', () => linePrefix('> ')],
     ['•', 'Bullet list', () => linePrefix('- ')],
     ['1.', 'Numbered list', () => linePrefix('1. ')],
