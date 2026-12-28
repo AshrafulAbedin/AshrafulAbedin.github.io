@@ -1,30 +1,53 @@
-// The scene's rules: walking, activities, the ball, the cat, and keeping everyone in sync.
-import { clip, connect, FLOWERS_MAX, NAME_MAX, type Act, type BallState, type CatState, type Msg, type Net } from './net'
-import { BALL_R, drawScene, H, handOf, HOOP, MAX_X, MIN_X, SAY_SECS, SPOTS, spotOf, type Actor, type Scene } from './draw'
+// The scene's rules: walking, riding, activities, carrying things, the ball, the animals, and keeping everyone in sync.
+import {
+  clip, connect, FLOWERS_MAX, NAME_MAX,
+  type Act, type BallState, type CatState, type Drop, type Floor, type HorseState, type Item, type Msg, type Net, type Rally,
+} from './net'
+import {
+  BALL_R, drawScene, flight, G, H, handOf, HOOP, HOUSE, MAX_X, MIN_X, SAY_SECS, SECS, SPOTS, spotOf, STAIRS, UP,
+  type Actor, type Scene,
+} from './draw'
 
-const SPEED = 130
-const CAT_SPEED = 175
-const REACH = 30
+const WALK = 130
+const RIDE = 300
+const CAT_SPEED = 185
+const REACH = 26
 const GRAVITY = 620
+const CEILING = 86         // how high a ball can go upstairs
 const HEARTBEAT = 5000
-const GONE = 16          // seconds of silence before someone is dropped
+const GONE = 16            // seconds of silence before someone is dropped
 const MAX_PEOPLE = 40
+const MAX_DROPS = 24
+const BITE = 1.3           // seconds you have to pull once a fish bites
+const SWING = 0.24         // how far off you can time a table tennis hit
 const PLACES = 'chill-places'
 
-type Target = 'ball' | 'cat' | Act
-type Options = { name: string; onSlip(): void; onHeard(text: string): void; reduceMotion: boolean }
+type Target = 'ball' | 'cat' | 'horse' | `drop:${string}` | Act
+type Options = {
+  name: string; reduceMotion: boolean
+  onSlip(): void; onHeard(text: string): void
+  /** The library opens the blog, when there is something to read. */
+  hasPosts(): boolean; onRead(): void
+}
 
-const clampX = (x: number) => Math.min(MAX_X, Math.max(MIN_X, x))
+const low = (f: Floor) => (f ? HOUSE.left + 12 : MIN_X), high = (f: Floor) => (f ? HOUSE.right - 12 : MAX_X)
+const clampX = (x: number, f: Floor = 0) => Math.min(high(f), Math.max(low(f), x))
+const isStairs = (act: Act | null) => act === 'up' || act === 'down'
+const isPing = (act: Act | null) => act === 'pingL' || act === 'pingR'
+/** You keep F down for these, and letting go early gets you nothing. */
+const isHeld = (act: Act | null) => act === 'garden' || act === 'milk'
 const makeActor = (id: string, me: boolean, x: number, t: number): Actor =>
-  ({ id, me, name: '', x, y: 0, vy: 0, v: 0, d: 1, err: 0, act: null, at: 0, mug: 0, say: '', sayAt: 0, seen: t })
+  ({ id, me, name: '', x, f: 0, y: 0, vy: 0, v: 0, d: 1, err: 0, act: null, at: 0, item: null, mug: 0, say: '', sayAt: 0, seen: t })
 
-/** Where the ball and cat were left last time, in this browser. People already here overrule it. */
+/** Where things were left last time, in this browser. People already here overrule it. */
 function lastPlaces() {
-  try {
-    const p = JSON.parse(localStorage.getItem(PLACES) ?? '{}')
-    const at = (v: unknown, or: number) => (typeof v === 'number' && Number.isFinite(v) ? clampX(v) : or)
-    return { ball: at(p.ball, 240), cat: at(p.cat, 1510) }
-  } catch { return { ball: 240, cat: 1510 } }
+  let p: Record<string, unknown> = {}
+  try { p = JSON.parse(localStorage.getItem(PLACES) ?? '{}') ?? {} } catch { /* no storage */ }
+  const at = (key: string, or: number) => {
+    const f: Floor = p[`${key}Floor`] === 1 ? 1 : 0, x = p[key]
+    return typeof x === 'number' && Number.isFinite(x) ? { x: clampX(x, f), f } : { x: or, f: 0 as Floor }
+  }
+  return { ball: at('ball', 240), cat: at('cat', 1650), horse: at('horse', -70).x }
 }
 
 export function createWorld(canvas: HTMLCanvasElement, o: Options) {
@@ -37,18 +60,24 @@ export function createWorld(canvas: HTMLCanvasElement, o: Options) {
   const scene: Scene = {
     t: now(), ambient: 0, actors: [me],
     // src '~' sorts after every id: "nobody has touched this yet"
-    ball: { x: places.ball, y: BALL_R, vx: 0, vy: 0, by: null, n: -1, src: '~' },
-    cat: { x: places.cat, by: null, to: null, n: -1, src: '~', d: -1, running: false, purr: -9 },
+    ball: { ...places.ball, y: BALL_R, vx: 0, vy: 0, by: null, n: -1, src: '~' },
+    cat: { ...places.cat, by: null, to: null, n: -1, src: '~', d: -1, running: false, purr: -9, fed: -9, climb: 0 },
+    horse: { x: places.horse, by: null, n: -1, src: '~', d: 1 },
+    drops: [], rally: { to: null, wall: false, count: 0, at: 0 }, bite: false,
     flowers: 0, bloomAt: -9, swishAt: -9, aim: null, hint: '',
   }
-  const { ball, cat } = scene
+  const { ball, cat, horse, drops, rally } = scene
   let held: -1 | 0 | 1 = 0
   let tilt: -1 | 0 | 1 = 0
-  let goal: { x: number; then: Target | null } | null = null
+  let goal: { x: number; f: Floor; then: Target | null } | null = null
   let aimAt = 0            // when aiming started, 0 = not aiming
   let angle = 60
-  let auto = false         // watering started by a click: runs without holding F
-  let orphan = { ball: 0, cat: 0 }
+  let auto = false         // watering or milking started by a click: runs without holding F
+  let biteAt = 0           // when the next fish bites
+  let swungAt = -9
+  let opened = false       // the blog, from the library
+  let catStep = 0          // the cat's progress along the stairs, 0 = not on them
+  const orphan = { ball: 0, cat: 0, horse: 0 }
   let visible = true
   let raf = 0
   let last = now()
@@ -58,22 +87,42 @@ export function createWorld(canvas: HTMLCanvasElement, o: Options) {
     onReady: () => { net.send({ k: 'hi', id: me.id }); share() },
     onLost: () => others.clear(),
   })
-  const share = () => net.send({ k: 's', id: me.id, name: me.name, x: Math.round(me.x), v: me.v, d: me.d, act: me.act })
+  const share = () => net.send({ k: 's', id: me.id, name: me.name, x: Math.round(me.x), f: me.f, v: me.v, d: me.d, act: me.act, item: me.item })
   const sendBall = () => net.send({ k: 'ball', id: me.id, ...ball })
-  const sendCat = () => net.send({ k: 'cat', id: me.id, x: cat.x, by: cat.by, to: cat.to, n: cat.n, src: cat.src })
-  const remember = () => { try { localStorage.setItem(PLACES, JSON.stringify({ ball: Math.round(ball.x), cat: Math.round(cat.x) })) } catch { /* no storage */ } }
+  const sendCat = () => net.send({ k: 'cat', id: me.id, x: cat.x, f: cat.f, by: cat.by, to: cat.to, n: cat.n, src: cat.src })
+  const sendHorse = () => net.send({ k: 'horse', id: me.id, x: horse.x, by: horse.by, n: horse.n, src: horse.src })
+  const remember = () => {
+    try {
+      localStorage.setItem(PLACES, JSON.stringify({ ball: Math.round(ball.x), ballFloor: ball.f, cat: Math.round(cat.x), catFloor: cat.f, horse: Math.round(horse.x) }))
+    } catch { /* no storage */ }
+  }
 
   function setBall(b: Partial<BallState>) { Object.assign(ball, b, { n: ball.n + 1, src: me.id }); sendBall(); remember() }
   function setCat(k: Partial<CatState>) { Object.assign(cat, k, { n: cat.n + 1, src: me.id }); sendCat(); remember() }
+  function setHorse(h: Partial<HorseState>) { Object.assign(horse, h, { n: horse.n + 1, src: me.id }); sendHorse(); remember() }
+  function setRally(r: Rally) { Object.assign(rally, r, { at: scene.t }); net.send({ k: 'pong', id: me.id, ...r }) }
   /** Newest change wins; on a tie, the lower id. Huge jumps are someone messing about. */
   const newer = (m: { n: number; src: string }, cur: { n: number; src: string }) =>
     (cur.n < 0 || m.n < cur.n + 1000) && (m.n > cur.n || (m.n === cur.n && m.src < cur.src))
 
+  const actorOf = (id: string) => (id === me.id ? me : others.get(id))
+  const riding = (a: Actor = me) => horse.by === a.id
+  const hand = (a: Actor = me) => handOf(a, riding(a))
   const speak = (a: Actor, text: string) => { a.say = text; a.sayAt = now() }
   const release = (id: string) => {
     if (ball.by === id) Object.assign(ball, { by: null, y: Math.max(BALL_R, ball.y), vx: 0, vy: 0 })
     if (cat.by === id) cat.by = null
     if (cat.to === id) cat.to = null
+    if (horse.by === id) horse.by = null
+  }
+  function addDrop(d: Drop) {
+    if (drops.some((x) => x.key === d.key)) return
+    if (drops.length >= MAX_DROPS) drops.shift()
+    drops.push(d)
+  }
+  function removeDrop(key: string) {
+    const i = drops.findIndex((d) => d.key === key)
+    return i < 0 ? null : drops.splice(i, 1)[0]
   }
 
   function receive(m: Msg) {
@@ -81,32 +130,50 @@ export function createWorld(canvas: HTMLCanvasElement, o: Options) {
     if (m.k === 'bye') { others.delete(m.id); return release(m.id) }
     if (m.k === 'hi') {
       share()
-      if (ball.n < 0) Object.assign(ball, { n: 0, src: me.id })
-      if (cat.n < 0) Object.assign(cat, { n: 0, src: me.id })
-      sendBall(); sendCat()
+      for (const thing of [ball, cat, horse]) if (thing.n < 0) Object.assign(thing, { n: 0, src: me.id })
+      sendBall(); sendCat(); sendHorse()
       if (scene.flowers) net.send({ k: 'garden', id: me.id, flowers: scene.flowers })
+      // one person is enough to say what's lying around
+      if ([...others.keys()].every((id) => id === m.id || me.id < id)) for (const d of drops) net.send({ k: 'drop', id: me.id, ...d })
       return
     }
-    if (m.k === 'ball') { if (newer(m, ball)) { const { x, y, vx, vy, by, n, src } = m; Object.assign(ball, { x: clampX(x), y: Math.max(BALL_R, y), vx, vy, by, n, src }); if (by !== me.id) aimAt = 0 } return }
-    if (m.k === 'cat') { if (newer(m, cat)) { const { x, by, to, n, src } = m; Object.assign(cat, { x: clampX(x), by, to, n, src }) } return }
+    if (m.k === 'ball') {
+      if (!newer(m, ball)) return
+      const { x, f, y, vx, vy, by, n, src } = m
+      Object.assign(ball, { x: clampX(x, f), f, y: Math.max(BALL_R, y), vx, vy, by, n, src })
+      if (by !== me.id) aimAt = 0
+      return
+    }
+    if (m.k === 'cat') {
+      if (!newer(m, cat)) return
+      const { x, f, by, to, n, src } = m
+      Object.assign(cat, { x: clampX(x, f), f, by, to, n, src }); catStep = 0
+      return
+    }
+    if (m.k === 'horse') { if (newer(m, horse)) { const { x, by, n, src } = m; Object.assign(horse, { x: clampX(x), by, n, src }) } return }
     if (m.k === 'garden') { if (m.flowers > scene.flowers) { scene.flowers = m.flowers; scene.bloomAt = now() } return }
+    if (m.k === 'drop') return addDrop({ key: m.key, kind: m.kind, x: clampX(m.x, m.f), f: m.f })
+    if (m.k === 'take') { removeDrop(m.key); return }
     let a = others.get(m.id)
     if (m.k === 's') {
+      const x = clampX(m.x, m.f)
       if (!a) {
         if (others.size >= MAX_PEOPLE) return
-        a = makeActor(m.id, false, clampX(m.x), now())
+        a = makeActor(m.id, false, x, now())
         others.set(m.id, a)
       }
-      a.seen = now(); a.name = m.name
-      a.err = clampX(m.x) - a.x
-      if (Math.abs(a.err) > 220) { a.x += a.err; a.err = 0 }
-      a.v = m.v; a.d = m.d
+      a.seen = now(); a.name = m.name; a.item = m.item
+      a.err = x - a.x
+      if (a.f !== m.f || Math.abs(a.err) > 320) { a.x = x; a.err = 0 }
+      a.f = m.f; a.v = m.v; a.d = m.d
       if (m.act !== a.act) begin(a, m.act)
       return
     }
     if (!a) return
     a.seen = now()
+    if (m.k === 'pong') { if (isPing(a.act)) Object.assign(rally, { to: m.to, wall: m.wall, count: m.count, at: now() }) }
     if (m.k === 'pet' && cat.by === m.id) cat.purr = now()
+    if (m.k === 'feed') cat.fed = now()
     if (m.k === 'jump' && !a.y && !a.act) a.vy = 210
     // a bubble has to have been up for a moment before the same person can replace it
     if (m.k === 'say' && now() - a.sayAt > 0.7) { speak(a, m.text); if (visible) o.onHeard(a.name ? `${a.name}: ${m.text}` : m.text) }
@@ -114,12 +181,17 @@ export function createWorld(canvas: HTMLCanvasElement, o: Options) {
 
   function begin(a: Actor, act: Act | null) {
     a.act = act; a.at = now()
-    if (act) { a.y = 0; a.vy = 0; a.mug = 0 }
+    if (act) { a.y = 0; a.vy = 0; if (!isStairs(act)) a.mug = 0 }
   }
   function finish(a: Actor) {
     const act = a.act
     begin(a, null)
-    if (act === 'coffee') a.mug = now() + 25
+    if (act === 'up') { a.f = 1; a.x = STAIRS.top }
+    if (act === 'down') { a.f = 0; a.x = STAIRS.foot }
+    if (act === 'coffee') { a.item = null; a.mug = now() + 25 }
+    if (act === 'grill') a.item = 'cooked'
+    if (act === 'milk') a.item = 'milk'
+    if (act === 'eat' || act === 'drink') a.item = null
     if (act === 'garden' && a.me && scene.flowers < FLOWERS_MAX) {
       scene.flowers = Math.min(FLOWERS_MAX, scene.flowers + 3); scene.bloomAt = now()
       net.send({ k: 'garden', id: me.id, flowers: scene.flowers })
@@ -128,38 +200,96 @@ export function createWorld(canvas: HTMLCanvasElement, o: Options) {
   }
   const stop = () => { if (me.act) { begin(me, null); share() } }
 
-  const holding = () => (ball.by === me.id ? 'ball' : cat.by === me.id ? 'cat' : null)
+  const carrying = (): 'ball' | 'cat' | Item | null => (ball.by === me.id ? 'ball' : cat.by === me.id ? 'cat' : me.item)
+  const inKitchen = () => !me.f && me.x > HOUSE.left && me.x < 932
 
-  /** The closest thing within reach. */
+  /** Whether you could use this right now, given what's in your hands. */
+  function can(t: Target): boolean {
+    const h = carrying()
+    if (t === 'up' || t === 'down') return !riding()
+    if (t === 'horse') return !horse.by && !me.f
+    if (t === 'cat' && (cat.by || cat.climb)) return false
+    if (h === 'fish') return t === 'cat' || t === 'grill'
+    if (h === 'cooked') return t === 'cat'
+    if (h === 'milk') return t === 'coffee'
+    if (h || t === 'coffee' || t === 'grill') return false
+    if (t === 'ball') return !ball.by
+    if (t === 'pingL' || t === 'pingR') return ![...others.values()].some((a) => a.act === t)
+    return true
+  }
+  /** Where to stand for it, and on which floor. null: it's gone. */
+  function placeOf(t: Target): { x: number; f: Floor } | null {
+    if (t === 'ball') return ball
+    if (t === 'cat') return cat
+    if (t === 'horse') return { x: horse.x, f: 0 }
+    if (t.startsWith('drop:')) return drops.find((d) => `drop:${d.key}` === t) ?? null
+    return spotOf(t as Act) ?? null
+  }
+  /** The closest usable thing within reach. */
   function nearest(): Target | null {
-    const found: [Target, number][] = SPOTS.map((s) => [s.act, Math.abs(s.x - me.x)])
-    if (!ball.by && ball.y < 60) found.push(['ball', Math.abs(ball.x - me.x) - 4])
-    if (!cat.by) found.push(['cat', Math.abs(cat.x - me.x) - 4])
-    const best = found.filter(([, d]) => d < REACH - 4).sort((a, b) => a[1] - b[1])[0]
-    return best ? best[0] : null
+    const found: [Target, number][] = SPOTS.filter((s) => s.f === me.f).map((s) => [s.act, Math.abs(s.x - me.x)])
+    const add = (t: Target, x: number, pull = 4) => found.push([t, Math.abs(x - me.x) - pull])
+    if (ball.f === me.f && ball.y < 60) add('ball', ball.x)
+    if (cat.f === me.f) add('cat', cat.x)
+    if (!me.f) add('horse', horse.x)
+    for (const d of drops) if (d.f === me.f) add(`drop:${d.key}`, d.x, 14) // so what you just put down wins over the spot you're at
+    return found.filter(([t, d]) => d < REACH && can(t)).sort((a, b) => a[1] - b[1])[0]?.[0] ?? null
   }
 
-  function take(t: Target, hands = false) {
-    if (t === 'ball') { me.mug = 0; return setBall({ by: me.id, vx: 0, vy: 0 }) }
-    if (t === 'cat') { me.mug = 0; return setCat({ by: me.id, to: null }) }
-    const s = spotOf(t)
-    me.x = s.x; me.d = s.d; me.v = 0; goal = null; auto = hands
-    begin(me, t)
+  function act(a: Act, hands = false) {
+    me.v = 0; auto = hands
+    begin(me, a)
+    if (a === 'fish') { scene.bite = false; biteAt = now() + 2 + Math.random() * 3 }
+    if (a === 'read') opened = false
     share()
+  }
+  function take(t: Target, hands = false) {
+    if (t === 'up' || t === 'down') return act(t)
+    goal = null
+    if (t === 'ball') { me.mug = 0; return setBall({ by: me.id, vx: 0, vy: 0 }) }
+    if (t === 'horse') { me.x = horse.x; setHorse({ by: me.id }); return share() }
+    if (t === 'cat') {
+      if (!me.item) { me.mug = 0; return setCat({ by: me.id, to: null }) }
+      // fish, raw or grilled: Kitty isn't fussy
+      me.item = null; me.d = cat.x < me.x ? -1 : 1
+      cat.fed = now(); cat.d = me.d === 1 ? -1 : 1
+      setCat({ to: null }); net.send({ k: 'feed', id: me.id })
+      return share()
+    }
+    if (t.startsWith('drop:')) {
+      const d = removeDrop(t.slice(5))
+      if (!d) return
+      me.item = d.kind; me.mug = 0
+      net.send({ k: 'take', id: me.id, key: d.key })
+      return share()
+    }
+    const s = spotOf(t as Act)!
+    me.x = s.x; me.d = s.d
+    act(s.act, hands)
     if (t === 'slip') o.onSlip()
   }
 
   function putDown() {
-    const at = clampX(me.x + me.d * 12)
+    const x = clampX(me.x + me.d * 12, me.f), f = me.f
     aimAt = 0
-    if (ball.by === me.id) setBall({ by: null, x: at, y: handOf(me).y, vx: 0, vy: 0 })
-    else if (cat.by === me.id) setCat({ by: null, to: null, x: at })
+    if (ball.by === me.id) setBall({ by: null, x, f, y: hand().y, vx: 0, vy: 0 })
+    else if (cat.by === me.id) setCat({ by: null, to: null, x, f })
+    else if (me.item) {
+      const d: Drop = { key: crypto.randomUUID().slice(0, 12), kind: me.item, x: Math.round(x), f }
+      me.item = null; addDrop(d)
+      net.send({ k: 'drop', id: me.id, ...d }); share()
+    }
+  }
+  /** Leaves the horse a step behind, so the next F doesn't put you straight back on. */
+  function dismount() {
+    setHorse({ by: null, x: clampX(me.x - me.d * 36) })
+    share()
   }
 
   /** Launch speed swings up and down while E is held, so you let go when the dots land where you want. */
   function launch() {
     const p = ((scene.t - aimAt) / 2.6) % 1, k = p < 0.5 ? p * 2 : 2 - p * 2
-    const speed = 150 + k * 390, r = (angle * Math.PI) / 180, h = handOf(me)
+    const speed = 150 + k * 390, r = (angle * Math.PI) / 180, h = hand()
     return { x: h.x, y: h.y + 10, vx: Math.cos(r) * speed * me.d, vy: Math.sin(r) * speed }
   }
   function path(): [number, number][] {
@@ -167,17 +297,17 @@ export function createWorld(canvas: HTMLCanvasElement, o: Options) {
     let far = 0, px = l.x, py = l.y
     for (let t = 0; t < 3; t += 0.008) {
       const x = l.x + l.vx * t, y = l.y + l.vy * t - (GRAVITY * t * t) / 2
-      if (y < BALL_R) break
+      if (y < BALL_R || (me.f && (y > CEILING || x < low(1) || x > high(1)))) break
       far += Math.hypot(x - px, y - py); px = x; py = y
-      if (far > 9) { out.push([x, y]); far = 0 }
+      if (far > 9) { out.push([x, y + me.f * UP]); far = 0 }
     }
     return out
   }
 
   function moveBall(dt: number) {
     if (ball.by) {
-      const a = ball.by === me.id ? me : others.get(ball.by)
-      if (a) { const h = handOf(a); ball.x = h.x; ball.y = h.y; orphan.ball = 0 }
+      const a = actorOf(ball.by)
+      if (a) { const h = hand(a); ball.x = h.x; ball.y = h.y; ball.f = a.f; orphan.ball = 0 }
       else if ((orphan.ball += dt) > 2) release(ball.by)
       return
     }
@@ -190,52 +320,93 @@ export function createWorld(canvas: HTMLCanvasElement, o: Options) {
         ball.y = BALL_R
         if (Math.abs(ball.vy) < 45) { ball.vy = 0; ball.vx *= Math.max(0, 1 - 2.2 * h) } else { ball.vy *= -0.62; ball.vx *= 0.86 }
       }
-      if (ball.x < MIN_X || ball.x > MAX_X) { ball.x = clampX(ball.x); ball.vx *= -0.6 }
-      const { board, rim, tip, y } = HOOP
-      if (ball.y > y - 8 && ball.y < y + 36 && Math.abs(ball.x - board) < BALL_R) {
-        const side = ball.x > board ? 1 : -1
-        ball.x = board + side * BALL_R; ball.vx = Math.abs(ball.vx) * side * 0.55
+      if (ball.x < low(ball.f) || ball.x > high(ball.f)) { ball.x = clampX(ball.x, ball.f); ball.vx *= -0.6 }
+      if (ball.f) { if (ball.y > CEILING) { ball.y = CEILING; ball.vy = -Math.abs(ball.vy) * 0.6 } }
+      else {
+        const { board, rim, tip, y } = HOOP
+        if (ball.y > y - 8 && ball.y < y + 36 && Math.abs(ball.x - board) < BALL_R) {
+          const side = ball.x > board ? 1 : -1
+          ball.x = board + side * BALL_R; ball.vx = Math.abs(ball.vx) * side * 0.55
+        }
+        const dx = ball.x - tip, dy = ball.y - y, d = Math.hypot(dx, dy)
+        if (d < BALL_R && d > 0) {
+          const nx = dx / d, ny = dy / d, hit = ball.vx * nx + ball.vy * ny
+          ball.x = tip + nx * BALL_R; ball.y = y + ny * BALL_R
+          if (hit < 0) { ball.vx -= 1.55 * hit * nx; ball.vy -= 1.55 * hit * ny }
+        }
+        if (y0 >= y && ball.y < y && ball.x > rim && ball.x < tip) { scene.swishAt = scene.t; ball.vx *= 0.25; ball.vy *= 0.55 }
       }
-      const dx = ball.x - tip, dy = ball.y - y, d = Math.hypot(dx, dy)
-      if (d < BALL_R && d > 0) {
-        const nx = dx / d, ny = dy / d, hit = ball.vx * nx + ball.vy * ny
-        ball.x = tip + nx * BALL_R; ball.y = y + ny * BALL_R
-        if (hit < 0) { ball.vx -= 1.55 * hit * nx; ball.vy -= 1.55 * hit * ny }
-      }
-      if (y0 >= y && ball.y < y && ball.x > rim && ball.x < tip) { scene.swishAt = scene.t; ball.vx *= 0.25; ball.vy *= 0.55 }
       if (ball.y <= BALL_R && !ball.vy && Math.abs(ball.vx) < 5) { ball.vx = 0; if (ball.src === me.id) setBall({}); break }
     }
   }
 
   function moveCat(dt: number) {
-    cat.running = false
-    const owner = cat.by ?? cat.to
-    if (!owner) return
-    const a = owner === me.id ? me : others.get(owner)
-    if (!a) { if ((orphan.cat += dt) > 2) release(owner); return }
-    orphan.cat = 0
-    if (cat.by) { cat.x = a.x; cat.d = a.d; return }
-    const gap = a.x - cat.x
-    if (Math.abs(gap) > 20) { cat.d = gap > 0 ? 1 : -1; cat.x += cat.d * Math.min(CAT_SPEED * dt, Math.abs(gap)); cat.running = true }
-    else if (!a.v) { cat.to = null; cat.purr = scene.t; if (a.me) setCat({}) }
+    cat.running = false; cat.climb = 0
+    const owner = cat.by ?? cat.to, a = owner ? actorOf(owner) : undefined
+    if (owner && !a) { if ((orphan.cat += dt) > 2) release(owner) } else orphan.cat = 0
+    if (cat.by) { catStep = 0; if (a) { cat.x = a.x; cat.f = a.f; cat.d = a.d } return }
+    const from = cat.f ? STAIRS.top : STAIRS.foot, to = cat.f ? STAIRS.foot : STAIRS.top
+    if (catStep || (a && a.f !== cat.f && Math.abs(cat.x - from) < 3)) {
+      catStep += dt; cat.running = true; cat.d = cat.f ? -1 : 1
+      if (catStep >= 1) { cat.x = to; cat.f = cat.f ? 0 : 1; catStep = 0 }
+      else { cat.x = from + (to - from) * catStep; cat.climb = cat.f ? 1 - catStep : catStep }
+      return
+    }
+    if (!a) return
+    const gap = (a.f === cat.f ? a.x : from) - cat.x
+    if (Math.abs(gap) > (a.f === cat.f ? 20 : 0)) { cat.d = gap > 0 ? 1 : -1; cat.x += cat.d * Math.min(CAT_SPEED * dt, Math.abs(gap)); cat.running = true }
+    else if (!a.v && !isStairs(a.act)) { cat.to = null; cat.purr = scene.t; if (a.me) setCat({}) }
+  }
+
+  function moveHorse(dt: number) {
+    if (!horse.by) return
+    const a = actorOf(horse.by)
+    if (a) { horse.x = a.x; horse.d = a.d; orphan.horse = 0 }
+    else if ((orphan.horse += dt) > 2) release(horse.by)
+  }
+
+  /** Fishing, the library and table tennis: whatever depends on time passing while you do it. */
+  function activities() {
+    const t = scene.t
+    if (me.act !== 'fish') scene.bite = false
+    else if (!scene.bite && t >= biteAt) { scene.bite = true; biteAt = t }
+    else if (scene.bite && t > biteAt + BITE) { scene.bite = false; biteAt = t + 2 + Math.random() * 3 }
+
+    if (me.act === 'read' && !opened && t - me.at > 1.4 && o.hasPosts()) { opened = true; o.onRead() }
+
+    if (isPing(me.act)) {
+      const due = rally.at + flight(rally)
+      if (rally.to && t > due + (rally.to === side() ? SWING : 1.5)) setRally({ to: null, wall: false, count: rally.count })
+    } else if ((rally.to || rally.count) && ![...others.values()].some((a) => isPing(a.act))) Object.assign(rally, { to: null, count: 0 })
+  }
+  const side = () => (me.act === 'pingL' ? 'L' : 'R')
+  function swing() {
+    if (scene.t - swungAt < 0.3) return
+    swungAt = scene.t
+    const mine = side(), theirs = mine === 'L' ? 'R' : 'L'
+    const rival = [...others.values()].some((a) => a.act === `ping${theirs}`)
+    const next = (count: number) => setRally({ to: rival ? theirs : mine, wall: !rival, count })
+    if (!rally.to) next(0)
+    else if (rally.to === mine && Math.abs(scene.t - rally.at - flight(rally)) < SWING) next(rally.count + 1)
   }
 
   function step(a: Actor, dt: number) {
-    const s = a.act && spotOf(a.act)
-    if (s && scene.t - a.at > s.secs && (a.me || a.act !== 'garden')) finish(a)
-    if (a.act && !a.me) { a.x += a.err; a.err = 0 }
-    if (!a.act) {
+    if (a.act && scene.t - a.at > SECS[a.act] && (a.me || !isHeld(a.act))) finish(a)
+    if (a.act && isStairs(a.act)) {
+      const p = Math.min(1, (scene.t - a.at) / SECS.up), up = a.act === 'up'
+      a.x = STAIRS.foot + (STAIRS.top - STAIRS.foot) * (up ? p : 1 - p); a.d = up ? 1 : -1; a.err = 0
+    } else if (a.act) { a.x += a.err; a.err = 0 }
+    else {
       const fix = a.err * Math.min(1, dt * 6)
       a.err -= fix
-      a.x = clampX(a.x + a.v * SPEED * dt + fix)
+      a.x = clampX(a.x + a.v * (riding(a) ? RIDE : WALK) * dt + fix, a.f)
     }
     if (a.vy || a.y) { a.y += a.vy * dt; a.vy -= 700 * dt; if (a.y <= 0) { a.y = 0; a.vy = 0 } }
     if (a.say && scene.t - a.sayAt > SAY_SECS) a.say = ''
   }
 
-  const placeOf = (t: Target) => (t === 'ball' ? ball.x : t === 'cat' ? cat.x : spotOf(t).x)
-
   function steer(dt: number) {
+    if (isStairs(me.act)) { if (held) goal = null; return }
     let v: -1 | 0 | 1 = held
     if (aimAt) {
       if (held && held !== me.d) { me.d = held; share() }
@@ -243,12 +414,16 @@ export function createWorld(canvas: HTMLCanvasElement, o: Options) {
       angle = Math.min(84, Math.max(15, angle + tilt * 55 * dt))
     } else if (held) goal = null
     else if (goal) {
-      if (goal.then === 'ball' || goal.then === 'cat') goal.x = clampX(placeOf(goal.then))
-      const gap = goal.x - me.x
-      if (Math.abs(gap) <= SPEED * dt + 1) {
-        const { then } = goal
-        me.x = goal.x; goal = null
-        if (then && !holding() && !(then === 'ball' && ball.by) && !(then === 'cat' && cat.by)) { me.v = 0; take(then, true); share(); return }
+      if (goal.then) { const p = placeOf(goal.then); if (p) { goal.x = clampX(p.x, p.f); goal.f = p.f } else goal.then = null }
+      const climb = goal.f !== me.f
+      const x = !climb ? goal.x : goal.f ? STAIRS.foot : STAIRS.top, gap = x - me.x
+      if (Math.abs(gap) <= (riding() ? RIDE : WALK) * dt + 1) {
+        const { then, f } = goal
+        me.x = x
+        if (me.act) stop()
+        if (climb) { if (riding()) dismount(); return take(f ? 'up' : 'down') }
+        goal = null
+        if (then) { me.v = 0; if (riding()) dismount(); if (can(then)) take(then, true); return share() }
       } else v = gap > 0 ? 1 : -1
     }
     if (v && me.act) begin(me, null)
@@ -256,15 +431,28 @@ export function createWorld(canvas: HTMLCanvasElement, o: Options) {
   }
 
   function hint() {
-    if (me.act === 'garden') return ''
-    if (me.act) return spotOf(me.act).secs === Infinity ? 'F  stop' : ''
+    const { act: doing } = me
+    if (doing === 'fish') return scene.bite ? 'F  pull!' : 'wait for a bite     F  stop'
+    if (doing === 'read') return o.hasPosts() ? 'opening the blog…' : 'no posts yet     F  stop'
+    if (isPing(doing)) return !rally.to ? 'E  serve     F  stop' : rally.to === side() ? 'E  hit' : ''
+    if (doing) return SECS[doing] === Infinity ? 'F  stop' : ''
     if (aimAt) return ''
-    const h = holding()
-    if (h === 'ball') return 'hold E  aim     F  put down'
-    if (h === 'cat') return 'E  pet     F  put down'
-    const n = nearest()
-    if (!n) return ''
-    return n === 'ball' ? 'F  pick up' : n === 'cat' ? 'F  pick up the cat' : n === 'garden' ? 'hold F  water' : `F  ${spotOf(n).label}`
+    const h = carrying(), nearStairs = !me.f && Math.abs(me.x - STAIRS.foot) < REACH
+    if (riding()) return nearStairs ? "Moyna can't use the stairs     F  get off" : h === 'ball' ? 'hold E  aim     F  get off' : 'F  get off'
+    const n = nearest(), kind = n?.startsWith('drop:') ? drops.find((d) => `drop:${d.key}` === n)?.kind : null
+    const f = !n ? (h ? 'F  put down' : '')
+      : kind ? `F  pick up the ${kind === 'milk' ? 'milk' : 'fish'}`
+      : n === 'ball' ? 'F  pick up'
+      : n === 'cat' ? (me.item ? 'F  give it to Kitty' : 'F  pick up Kitty')
+      : n === 'horse' ? 'F  ride Moyna'
+      : n === 'garden' || n === 'milk' ? `hold F  ${spotOf(n)!.label}`
+      : `F  ${spotOf(n as Act)!.label}`
+    const e = h === 'ball' ? 'hold E  aim' : h === 'cat' ? 'E  pet' : h === 'cooked' ? 'E  eat' : h === 'milk' && inKitchen() ? 'E  drink' : ''
+    if (!h && !n && !me.f) {
+      if (Math.abs(me.x - spotOf('coffee')!.x) < REACH) return 'coffee needs milk, try the cows'
+      if (Math.abs(me.x - spotOf('grill')!.x) < REACH) return 'catch a fish to grill'
+    }
+    return [e, f].filter(Boolean).join('     ')
   }
 
   function frame() {
@@ -275,7 +463,8 @@ export function createWorld(canvas: HTMLCanvasElement, o: Options) {
     steer(dt)
     step(me, dt)
     for (const a of others.values()) { step(a, dt); if (t - a.seen > GONE) { others.delete(a.id); release(a.id) } }
-    moveBall(dt); moveCat(dt)
+    activities()
+    moveHorse(dt); moveBall(dt); moveCat(dt)
     scene.actors = [me, ...others.values()]
     scene.aim = aimAt ? path() : null
     scene.hint = hint()
@@ -296,7 +485,11 @@ export function createWorld(canvas: HTMLCanvasElement, o: Options) {
 
   const ro = new ResizeObserver(resize); ro.observe(canvas)
   const beat = window.setInterval(share, HEARTBEAT)
-  const leave = () => { if (holding()) putDown(); net.send({ k: 'bye', id: me.id }) }
+  const leave = () => {
+    if (riding()) dismount()
+    if (ball.by === me.id || cat.by === me.id) putDown()
+    net.send({ k: 'bye', id: me.id })
+  }
   const back = () => { if (!document.hidden) { net.send({ k: 'hi', id: me.id }); share() } }
   window.addEventListener('pagehide', leave)
   document.addEventListener('visibilitychange', back)
@@ -309,6 +502,16 @@ export function createWorld(canvas: HTMLCanvasElement, o: Options) {
     speak(me, text)
     net.send({ k: 'say', id: me.id, text })
   }
+  /** F goes down. `click`: a button press that won't be followed by letting go. */
+  function use(click = false) {
+    if (isStairs(me.act)) return
+    if (me.act === 'fish' && scene.bite) { me.item = 'fish'; scene.bite = false; return stop() }
+    if (me.act) return stop()
+    if (riding()) return dismount()
+    const n = nearest()
+    if (n) take(n, click)
+    else putDown()
+  }
 
   return {
     hold(v: -1 | 0 | 1) { held = v },
@@ -316,42 +519,49 @@ export function createWorld(canvas: HTMLCanvasElement, o: Options) {
     tilt(v: -1 | 0 | 1) { tilt = v },
     aiming: () => aimAt > 0,
     jump() { if (!me.y && !me.act && !aimAt) { me.vy = 210; net.send({ k: 'jump', id: me.id }) } },
-    rename(name: string) { me.name = clip(name, NAME_MAX); share() },
-    /** F goes down. `click`: a button press that won't be followed by letting go. */
-    use(click = false) {
-      if (me.act) return stop()
-      if (holding()) return putDown()
-      const n = nearest()
-      if (n) take(n, click)
+    /** Take the stairs, if you're standing at them. */
+    climb(up: boolean) {
+      if (me.act || aimAt || riding() || me.f === (up ? 1 : 0) || Math.abs(me.x - (up ? STAIRS.foot : STAIRS.top)) > REACH) return false
+      take(up ? 'up' : 'down')
+      return true
     },
-    /** F comes up: watering stops unless the bar was full. */
-    unuse() { if (me.act === 'garden' && !auto) stop() },
-    /** E goes down: aim the ball, pet the cat you're carrying, or call it over. */
+    rename(name: string) { me.name = clip(name, NAME_MAX); share() },
+    use,
+    /** F comes up: watering and milking stop unless the bar was full. */
+    unuse() { if (isHeld(me.act) && !auto) stop() },
+    /** E goes down: aim the ball, hit, pet, eat or drink what you have, or call Kitty. */
     call() {
+      if (isPing(me.act)) return swing()
       if (me.act) return
-      const h = holding()
+      const h = carrying()
       if (h === 'ball') { aimAt = scene.t; me.v = 0; goal = null; share() }
       else if (h === 'cat') { cat.purr = now(); net.send({ k: 'pet', id: me.id }) }
-      else { say('pspsps'); if (!cat.by) setCat({ to: me.id }) }
+      else if (h === 'cooked') { goal = null; act('eat') }
+      else if (h === 'milk' && inKitchen()) { goal = null; act('drink') }
+      else { say('pspsps Kitty'); if (!cat.by) setCat({ to: me.id }) }
     },
     /** E comes up: let the ball go. */
     throw() {
       if (!aimAt) return
       const l = launch()
       aimAt = 0
-      if (holding() === 'ball') setBall({ ...l, by: null })
+      if (ball.by === me.id) setBall({ ...l, f: me.f, by: null })
     },
     cancelAim() { aimAt = 0; tilt = 0 },
-    /** A click at this many CSS pixels from the canvas's left edge. */
-    tap(px: number) {
-      if (aimAt) return
-      const x = me.x + (px - canvas.clientWidth / 2) * (H / canvas.clientHeight)
-      const things: [Target, number][] = SPOTS.map((s) => [s.act, Math.abs(s.at - x)])
-      if (!ball.by) things.push(['ball', Math.abs(ball.x - x) - 6])
-      if (!cat.by) things.push(['cat', Math.abs(cat.x - x) - 6])
-      const best = things.filter(([, d]) => d < 20).sort((a, b) => a[1] - b[1])[0]
-      if (best && best[0] === me.act) return
-      goal = best && !holding() ? { x: placeOf(best[0]), then: best[0] } : { x: clampX(x), then: null }
+    /** A click, in CSS pixels from the canvas's top left corner. */
+    tap(px: number, py: number) {
+      if (aimAt || isStairs(me.act)) return
+      const k = H / canvas.clientHeight, x = me.x + (px - canvas.clientWidth / 2) * k, y = G - py * k
+      const f: Floor = y > UP - 3 && x > HOUSE.left && x < HOUSE.right ? 1 : 0
+      const things: [Target, number][] = SPOTS.filter((s) => s.f === f).map((s) => [s.act, Math.abs(s.at - x) / (s.r ?? 20)])
+      const add = (t: Target, at: number, r: number) => things.push([t, Math.abs(at - x) / r])
+      if (!ball.by && ball.f === f) add('ball', ball.x, 22)
+      if (!cat.by && cat.f === f) add('cat', cat.x, 22)
+      if (!horse.by && !f) add('horse', horse.x, 32)
+      for (const d of drops) if (d.f === f) add(`drop:${d.key}`, d.x, 16)
+      const best = things.filter(([, d]) => d < 1).sort((a, b) => a[1] - b[1])[0]?.[0]
+      if (best && best === me.act) { if (isPing(me.act)) swing(); else if (scene.bite) use(); return }
+      goal = { x: clampX(x, f), f, then: best ?? null }
     },
     say,
     /** Stop drawing while scrolled out of view. */
@@ -362,7 +572,10 @@ export function createWorld(canvas: HTMLCanvasElement, o: Options) {
       if (on) { last = now(); raf = requestAnimationFrame(frame) }
       else { held = 0; goal = null; aimAt = 0; if (me.v) { me.v = 0; share() } }
     },
-    peek: () => structuredClone({ me, ball, cat, flowers: scene.flowers, swishAt: scene.swishAt, aim: scene.aim, hint: scene.hint, others: [...others.values()] }),
+    peek: () => structuredClone({
+      me, ball, cat, horse, drops, rally, bite: scene.bite, flowers: scene.flowers, swishAt: scene.swishAt,
+      aim: scene.aim, hint: scene.hint, t: scene.t, due: rally.at + flight(rally), others: [...others.values()],
+    }),
     destroy() {
       leave(); net.close(); cancelAnimationFrame(raf); clearInterval(beat); ro.disconnect()
       window.removeEventListener('pagehide', leave); document.removeEventListener('visibilitychange', back)

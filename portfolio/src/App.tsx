@@ -1,6 +1,5 @@
 import { lazy, Suspense, useEffect, useState } from 'react'
 import { Contact, Footer, Hero, Nav, Projects, Stack } from './components/Sections'
-import { Code } from './components/Code'
 import { Chill } from './components/Chill'
 
 // The blog (Markdown renderer + posts) loads only when someone opens it.
@@ -39,7 +38,6 @@ function Home({ hash }: { hash: string }) {
     <>
       <Hero />
       <Projects />
-      <Code />
       <Suspense fallback={null}><Latest /></Suspense>
       <Stack />
       <Contact />

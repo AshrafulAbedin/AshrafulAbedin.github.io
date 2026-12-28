@@ -27,7 +27,6 @@ export function Nav() {
       <a href="#top" className="logo">~/fardin</a>
       <nav>
         <a href="#projects">projects</a>
-        <a href="#code">code</a>
         <a href="#stack">tools</a>
         <a href="#/blog" className="nav-keep">blog</a>
         <a href="#contact">contact</a>

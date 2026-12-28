@@ -34,7 +34,7 @@ const HELP: [string, string][] = [
   ['blog', 'read my writing'],
   ['chill', 'hang out at my place'],
   ['resume', 'open my resume'],
-  ['goto <section>', 'about, projects, code, stack, contact, chill'],
+  ['goto <section>', 'about, projects, stack, contact, chill'],
   ['neofetch', 'system info'],
   ['clear', 'clear the screen'],
 ]
@@ -78,7 +78,7 @@ function run(raw: string): ReactNode | 'CLEAR' {
     case 'resume': case 'cv': open(profile.resume); return <span>opening resume …</span>
     case 'github': open(`https://github.com/${profile.githubUser}`); return <span>opening github …</span>
     case 'goto': {
-      const ok = ['about', 'projects', 'code', 'stack', 'contact', 'chill']
+      const ok = ['about', 'projects', 'stack', 'contact', 'chill']
       if (!ok.includes(arg)) return <span className="red">goto: pick one of {ok.join(', ')}</span>
       scrollTo(arg); return <span>→ {arg}</span>
     }

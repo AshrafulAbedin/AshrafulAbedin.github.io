@@ -29,10 +29,14 @@ export function Chill() {
     if (!near) return
     const el = stage.current!
     let clear: number | undefined
+    let posts = false
+    import('../blog/posts').then((m) => { posts = m.posts.length > 0 }).catch(() => {})
     const w = createWorld(canvas.current!, {
       name: savedName(),
       onSlip: () => setSlip(true),
       onHeard: (t) => { setHeard(t); clearTimeout(clear); clear = window.setTimeout(() => setHeard(''), 3500) },
+      hasPosts: () => posts,
+      onRead: () => { window.location.hash = '#/blog' },
       reduceMotion: window.matchMedia('(prefers-reduced-motion: reduce)').matches,
     })
     world.current = w
@@ -55,9 +59,9 @@ export function Chill() {
       const k = e.key.toLowerCase(), dir = NAMES[k]
       if (dir === 'left' || dir === 'right') { keys.add(dir); steer() }
       else if (dir) {
-        // up and down only belong to the scene while aiming; otherwise they scroll the page
-        if (!w.aiming()) { if (k !== 'arrowup' || !focused) return; if (!e.repeat) w.jump() }
-        else { keys.add(dir); steer() }
+        // up and down only belong to the scene while aiming or at the stairs; otherwise they scroll the page
+        if (w.aiming()) { keys.add(dir); steer() }
+        else if (e.repeat || !w.climb(dir === 'up')) { if (k !== 'arrowup' || !focused) return; if (!e.repeat) w.jump() }
       }
       else if (k === 'f') { if (!e.repeat) w.use() }
       else if (k === 'e') { if (!e.repeat) w.call() }
@@ -102,8 +106,8 @@ export function Chill() {
     <section id="chill" className="section chill">
       <div className="sec-head"><h2>Chill</h2></div>
       <div className="chill-frame">
-        <div ref={stage} className="chill-stage" tabIndex={0} role="application" aria-label="Chill. Arrow keys walk, F uses or picks up what's next to you, E calls the cat or aims the ball, T talks, J jumps.">
-          <canvas ref={canvas} onClick={(e) => { focusStage(); world.current?.tap(e.nativeEvent.offsetX) }} />
+        <div ref={stage} className="chill-stage" tabIndex={0} role="application" aria-label="Chill. Arrow keys walk, Up and Down take the stairs, F uses or picks up what's next to you, E aims the ball, eats, hits or calls Kitty the cat, T talks, J jumps.">
+          <canvas ref={canvas} onClick={(e) => { focusStage(); world.current?.tap(e.nativeEvent.offsetX, e.nativeEvent.offsetY) }} />
         </div>
         <div className="chill-bar">
           <input
@@ -122,13 +126,14 @@ export function Chill() {
             <button className="walk" aria-label="Walk left" {...press(() => world.current?.hold(-1), () => world.current?.hold(0))}>←</button>
             <button className="walk" aria-label="Walk right" {...press(() => world.current?.hold(1), () => world.current?.hold(0))}>→</button>
             <button aria-label="F: use, pick up or put down" {...press((click) => world.current?.use(click), () => world.current?.unuse())}>F</button>
-            <button aria-label="E: call the cat, or hold to aim the ball" {...press(() => world.current?.call(), () => world.current?.throw())}>E</button>
+            <button aria-label="E: call Kitty, eat, hit, or hold to aim the ball" {...press(() => world.current?.call(), () => world.current?.throw())}>E</button>
             <button className="slip-open" onClick={() => setSlip(true)}>Slip box</button>
           </div>
         </div>
       </div>
       <p className="chill-help">
-        <kbd>←</kbd> <kbd>→</kbd> or click to walk. <kbd>F</kbd> uses or picks up. <kbd>E</kbd> calls the cat. With the ball, hold <kbd>E</kbd> to aim, <kbd>↑</kbd> <kbd>↓</kbd> to tilt, let go to shoot. <kbd>T</kbd> talks, <kbd>J</kbd> jumps.
+        <kbd>←</kbd> <kbd>→</kbd> or click to walk. <kbd>F</kbd> uses or picks up. <kbd>E</kbd> calls Kitty. With the ball, hold <kbd>E</kbd> to aim, <kbd>↑</kbd> <kbd>↓</kbd> to tilt, let go to shoot. <kbd>T</kbd> talks, <kbd>J</kbd> jumps.
+        <br />Moyna the horse waits past the basketball court. The pond and the cows are out beyond the garden: fish for Kitty or the grill, and milk for your coffee.
       </p>
       <p className="sr-only" aria-live="polite">{heard}</p>
       <SlipBox open={slip} onClose={() => { setSlip(false); focusStage() }} />
