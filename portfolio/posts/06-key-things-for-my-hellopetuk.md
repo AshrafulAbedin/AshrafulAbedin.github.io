@@ -3,7 +3,6 @@ title: 06 Key things for my HelloPetuk
 date: 2026-12-28
 tags: [System Design]
 summary: 
-draft: true
 ---
 **Git repo:** [HelloPetuk](https://github.com/AshrafulAbedin/HelloPetuk)
 
